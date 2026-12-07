@@ -658,6 +658,8 @@
       
         
       
+        
+      
     
     
     
@@ -776,6 +778,34 @@
     
   
     Medical coding (command line)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/quick_start_icd10cm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ICD-10-CM coding
   
 
     
@@ -2697,7 +2727,14 @@
   category, is sent back once with them listed. Standard searches are unchanged.
   On ACI-bench's 120 test encounters with ICD-10-CM annotations, extraction and
   coding with <code>gpt-5-mini</code> reach an exact-code F1 of 77.6 ± 1.1 over 5 runs; see
-  <code>benchmarks/icd10cm_coding</code>.</li>
+  <code>benchmarks/icd10cm_coding</code>.
+  <code>AgenticCoder(..., standard=False)</code>, or <code>code(..., standard=False)</code>, does the same
+  for a list of texts, and <code>CodedText.standard</code> now says whether the concept is
+  standard instead of always <code>True</code>. See
+  <a href="../getting-started/quick_start_icd10cm/">Quick start: ICD-10-CM coding</a>,
+  <a href="../getting-started/coding_text/#coding-to-classification-vocabularies">Coding to classification vocabularies</a>
+  and the runnable <code>examples/icd10cm_coding.py</code>
+  (<a href="https://github.com/precisiondata/aatm/issues/121">#121</a>).</li>
 <li><strong><code>aatm init --rate-limit</code>, <code>--no-rate-limit</code> and <code>--chunk-size</code></strong> tune how fast the
   vector database is built. With an API model such as <code>gemini-embedding-001</code>, the build
   was held to the model's default of 3000 texts per minute in requests of 100 texts,
@@ -2717,6 +2754,10 @@
 </ul>
 <h3 id="fixes">Fixes</h3>
 <ul>
+<li><strong>Code lookups in source vocabularies leave out deleted codes.</strong> With
+  <code>standard=False</code>, <code>code_lookup</code> returned invalid concepts, which the agent could then
+  answer with. Standard lookups still return them, since a deprecated code can map to
+  a standard concept.</li>
 <li><strong><code>aatm init</code> no longer runs out of memory building the vocabulary database.</strong> Each
   vocabulary file was read whole into memory before being written: on a full Athena
   download, <code>CONCEPT_RELATIONSHIP.csv</code> (2 GB) took about 17 GB and the process was
