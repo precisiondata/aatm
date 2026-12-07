@@ -40,6 +40,8 @@ This page tells you what to read, in which order, for what you want to do.
     2. [Medical coding in Python](quick_start_python_api.md): the same with
        `TerminologyMapper`, and each component on its own.
     3. [Basic concepts](concepts.md): retrievers, filters, rerankers, selectors.
+    4. [ICD-10-CM coding](quick_start_icd10cm.md): billing codes (ICD-10-CM,
+       ICD10, ICD10PCS) from terms or whole notes, instead of standard concepts.
 
 ## 3. Choose your level
 

@@ -198,7 +198,8 @@ to SNOMED and back loses detail: one SNOMED concept often stands for several ICD
 codes that differ by laterality, episode or "unspecified".
 
 `standard=False` codes to the valid concepts of the given vocabularies, standard or
-not:
+not. New to it? [Quick start: ICD-10-CM coding](quick_start_icd10cm.md) goes step by
+step, from a few terms to a whole note.
 
 ```python
 from aatm.omop import AgenticCoder

@@ -68,7 +68,9 @@
   `AgenticCoder(..., standard=False)`, or `code(..., standard=False)`, does the same
   for a list of texts, and `CodedText.standard` now says whether the concept is
   standard instead of always `True`. See
+  [Quick start: ICD-10-CM coding](getting-started/quick_start_icd10cm.md) and
   [Coding to classification vocabularies](getting-started/coding_text.md#coding-to-classification-vocabularies)
+  and the runnable `examples/icd10cm_coding.py`
   ([#121](https://github.com/precisiondata/aatm/issues/121)).
 - **`aatm init --rate-limit`, `--no-rate-limit` and `--chunk-size`** tune how fast the
   vector database is built. With an API model such as `gemini-embedding-001`, the build

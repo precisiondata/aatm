@@ -21,7 +21,9 @@ for this, so this step is done in the browser:
 
 1. Log in to [Athena](https://athena.ohdsi.org/vocabulary/list) and open **Download**.
 2. Select the vocabularies you need and accept the licences of the restricted ones.
-   **SNOMED, LOINC, UCUM and RxNorm** cover every predefined entity definition.
+   **SNOMED, LOINC, UCUM and RxNorm** cover every predefined entity definition. Add
+   **ICD10CM** (or ICD10, ICD10PCS) to code to it: see
+   [Quick start: ICD-10-CM coding](quick_start_icd10cm.md).
 3. Click **Download vocabularies** and name the bundle. Athena emails you a link to a
    zip file when it is ready, which can take a while.
 
