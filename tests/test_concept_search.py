@@ -14,6 +14,7 @@ from aatm.concept_search import (
     VocabularySearch,
 )
 from aatm.concept_search.selector import AgenticSelector, scope_from_where
+from aatm.concept_search.tools import Candidate, in_scope
 from aatm.data_models import SourceConcept
 from aatm.data_models.data_models import RetrievedExpressionMetadata, RetrieverResults
 from aatm.llm import LLMResponseError
@@ -83,7 +84,16 @@ CONCEPTS = [
     ("1033306", "Ser/Plas", "Measurement", "LOINC", "LP7567-6", None),
     ("1029650", "MCnc", "Measurement", "LOINC", "LP6827-2", None),
     ("9999999", "Old creatinine test", "Measurement", "LOINC", "0000-0", "S"),
+    (
+        "45699999",
+        "Type 2 diabetes mellitus, deleted code",
+        "Condition",
+        "ICD10CM",
+        "E11.X",
+        None,
+    ),
 ]
+INVALID = {"9999999", "45699999"}
 SYNONYMS = [("3000963", "Hb Bld-mCnc"), ("3016723", "Creatinine SerPl-mCnc")]
 RELATIONSHIPS = [
     ("3016723", "Has component", "40775801"),
@@ -115,7 +125,7 @@ def vocab_db(tmp_path):
         "concept_code TEXT, valid_start_date TEXT, valid_end_date TEXT, invalid_reason TEXT)"
     )
     for cid, name, domain, vocab, code, std in CONCEPTS:
-        invalid = "D" if cid == "9999999" else None
+        invalid = "D" if cid in INVALID else None
         con.execute(
             "INSERT INTO concept VALUES (?,?,?,?,?,?,?,?,?,?)",
             (cid, name, domain, vocab, "x", std, code, "", "", invalid),
@@ -297,6 +307,36 @@ def test_lexical_search_of_a_source_vocabulary(vocab_db):
     assert all(c.standard is False for c in found)
     # The standard default is unchanged.
     assert [c.concept_id for c in vocab.search_names("type 2 diabetes")] == [201826]
+
+
+def test_source_searches_leave_out_invalid_concepts(vocab_db):
+    vocab = VocabularySearch(vocab_db)
+    found = vocab.search_names("diabetes", vocabularies=ICD, standard=False)
+    assert "E11.X" not in [c.concept_code for c in found]
+    tools = ConceptSearchTools(None, vocab_db)
+    assert tools.code_lookup("E11.X", vocabularies=ICD, standard=False) == []
+
+
+def test_scope_sql_filters_standard_concepts_only_by_default(vocab_db):
+    vocab = VocabularySearch(vocab_db)
+    sql, params = vocab._scope_sql("Condition", ICD)
+    assert "standard_concept = 'S'" in sql and "invalid_reason IS NULL" in sql
+    sql, params = vocab._scope_sql("Condition", ICD, standard=False)
+    assert "standard_concept" not in sql and "invalid_reason IS NULL" in sql
+    assert "ICD10CM" in params
+
+
+def test_in_scope_of_a_source_vocabulary(vocab_db):
+    concepts = VocabularySearch(vocab_db).by_id([45600001, 45699999, 201826])
+    e11_9, deleted, snomed = concepts[45600001], concepts[45699999], concepts[201826]
+    assert not in_scope(e11_9, "Condition", ICD)  # not standard
+    assert in_scope(e11_9, "Condition", ICD, standard=False)
+    assert not in_scope(deleted, "Condition", ICD, standard=False)  # invalid
+    assert not in_scope(snomed, "Condition", ICD, standard=False)  # other vocabulary
+    assert in_scope(snomed, "Condition", ["SNOMED"])
+    assert in_scope(Candidate.from_concept(e11_9), None, ICD, standard=False)
+    with pytest.raises(ValueError, match="needs vocabularies"):
+        in_scope(e11_9, None, None, standard=False)
 
 
 def test_code_lookup_and_hierarchy_of_a_source_vocabulary(vocab_db):
@@ -589,6 +629,39 @@ def agentic_coder(steps, vocab_db):
         ScriptedLLM(steps), retriever=FakeRetriever(), vocabulary=vocab_db
     )
     return coder, coder.agent.llm
+
+
+def test_agentic_coder_codes_to_a_source_vocabulary(vocab_db):
+    coder = AgenticCoder(
+        ScriptedLLM([step("finish", concept_id=45600001, confidence="high")]),
+        retriever=FakeRetriever(default=("201826",)),
+        vocabulary=vocab_db,
+        standard=False,
+    )
+    [coded] = coder.code(["type 2 diabetes"], vocabularies=ICD)
+    assert (coded.vocabulary_id, coded.concept_code) == ("ICD10CM", "E11.9")
+    assert coded.standard is False
+    assert "source vocabulary" in coder.agent.llm.systems[0]
+    assert coder.cache_identity()["standard"] is False
+    with pytest.raises(ValueError, match="needs vocabularies"):
+        coder.code(["type 2 diabetes"])
+
+
+def test_agentic_coder_standard_can_be_set_per_call(vocab_db):
+    coder, _ = agentic_coder(
+        [step("finish", concept_id=45600001, confidence="high")], vocab_db
+    )
+    assert "standard" not in coder.cache_identity()  # cache keys are unchanged
+    [coded] = coder.code(["type 2 diabetes"], vocabularies=ICD, standard=False)
+    assert (coded.concept_code, coded.standard) == ("E11.9", False)
+
+
+def test_agentic_coder_marks_standard_concepts_as_standard(vocab_db):
+    coder, _ = agentic_coder(
+        [step("finish", concept_id=3016723, confidence="high")], vocab_db
+    )
+    [coded] = coder.code(["creatinine"], domain="Measurement")
+    assert (coded.concept_id, coded.standard) == (3016723, True)
 
 
 def test_agentic_coder_gets_the_context_of_each_mention(vocab_db):

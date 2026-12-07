@@ -170,15 +170,20 @@ class VocabularySearch(SqliteConceptLookup):
         ordered = sorted(best.values(), key=lambda item: item[0])
         return [candidate for _, candidate in ordered[:limit]]
 
-    def search_code(self, code: str) -> list[Candidate]:
-        """Concepts of any vocabulary whose code is `code`, ignoring case."""
+    def search_code(self, code: str, valid_only: bool = False) -> list[Candidate]:
+        """Concepts of any vocabulary whose code is `code`, ignoring case.
+
+        Invalid concepts too, unless `valid_only`: a deprecated code can still map
+        to a standard concept.
+        """
         code = code.strip()
         if not code:
             return []
         rows = self._query(
             "SELECT concept_id, concept_name, domain_id, vocabulary_id, concept_code, "
             "standard_concept, invalid_reason FROM concept "
-            "WHERE lower(concept_code) = ?",
+            "WHERE lower(concept_code) = ?"
+            + (" AND invalid_reason IS NULL" if valid_only else ""),
             [code.lower()],
         )
         return [Candidate.from_concept(self._concept(row)) for row in rows]
@@ -432,10 +437,10 @@ class ConceptSearchTools:
     ) -> list[Candidate]:
         """The concepts with this code, and the in-scope standard concepts they map to.
 
-        With `standard` ``False``, the in-scope concepts with this code.
+        With `standard` ``False``, the valid in-scope concepts with this code.
         """
         assert self.vocabulary is not None
-        found = self.vocabulary.search_code(code)
+        found = self.vocabulary.search_code(code, valid_only=not standard)
         if not standard:
             return [
                 c for c in found if in_scope(c, domain, vocabularies, standard=False)

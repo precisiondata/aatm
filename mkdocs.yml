@@ -18,6 +18,7 @@ nav:
     - Information extraction: 'getting-started/quick_start_extraction.md'
     - Medical coding (Python): 'getting-started/quick_start_python_api.md'
     - Medical coding (command line): 'getting-started/quick_start_cli.md'
+    - ICD-10-CM coding: 'getting-started/quick_start_icd10cm.md'
     - Notes to OMOP tables: 'getting-started/quick_start_omop.md'
   - Guides:
     - High-level guide: 'getting-started/high_level.md'

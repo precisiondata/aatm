@@ -188,6 +188,65 @@ terminology mapping and a mapper you already configured can use it:
 `TerminologyMapper(retriever=..., selector=AgenticSelector("openai/gpt-5-mini"))`. In a
 builder, that mapper also receives the context.
 
+### Coding to classification vocabularies
+
+OMOP `*_concept_id` columns need standard concepts, so the agent searches standard
+concepts by default. Billing and medical coding need codes of **classification
+vocabularies** instead: ICD10CM, ICD10 (WHO) or ICD10PCS. OMOP marks their concepts
+non-standard, so a standard search of `vocabularies=["ICD10CM"]` finds nothing. Mapping
+to SNOMED and back loses detail: one SNOMED concept often stands for several ICD-10-CM
+codes that differ by laterality, episode or "unspecified".
+
+`standard=False` codes to the valid concepts of the given vocabularies, standard or
+not. New to it? [Quick start: ICD-10-CM coding](quick_start_icd10cm.md) goes step by
+step, from a few terms to a whole note.
+
+```python
+from aatm.omop import AgenticCoder
+
+coder = AgenticCoder("openai/gpt-5-mini", standard=False)
+coded = coder.code(
+    ["type 2 diabetes with hyperglycemia", "left knee osteoarthritis"],
+    vocabularies=["ICD10CM"],  # required with standard=False
+)
+[(c.concept_code, c.concept_name, c.standard) for c in coded]
+# [('E11.65', 'Type 2 diabetes mellitus with hyperglycemia', False), ...]
+```
+
+`standard` can also be given per call, `coder.code(texts, vocabularies=["ICD10CM"],
+standard=False)`, to use one coder for both. What changes:
+
+- **Scope.** Every tool returns valid concepts of the vocabularies, standard or not.
+  Deleted and deprecated concepts are still left out.
+- **Semantic search** uses the index `aatm init` built, with no extra index: it returns
+  the ICD-10-CM names in the index, then the codes that map to the standard concepts
+  it finds.
+- **Hierarchy** follows the vocabulary's own *Subsumes* and *Is a* relationships, so
+  the agent can move from a category (`E11`) to its codes (`E11.65`).
+- **Specificity.** A code with children, such as an ICD-10-CM category, is sent back
+  once with its children listed, and the agent is asked for the most specific code the
+  text and context support (an "unspecified" one when they say nothing more). If it
+  chooses the category again, it stays.
+- **`CodedText.standard`** is `False` for these concepts. The agent's concept details
+  tool shows the standard concept each one maps to.
+
+Use it when the deliverable is the classification code: billing extracts, coding
+benchmarks such as ACI-bench (see `benchmarks/icd10cm_coding`), or
+`*_source_concept_id` columns. For analysis in OMOP tables, keep the default: a builder
+stores `0` for a non-standard concept in a `*_concept_id` column.
+
+ICD-10-CM codes are added and deleted every year, so report which release you coded
+with:
+
+```python
+import sqlite3
+
+con = sqlite3.connect(".aatm/omop.db")
+con.execute(
+    "SELECT vocabulary_version FROM vocabulary WHERE vocabulary_id = 'ICD10CM'"
+).fetchone()
+```
+
 ## Writing your own coder
 
 A coder is any object with a `code` method that returns one `CodedText` per text, in

@@ -43,19 +43,21 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 class CodedText(BaseModel):
-    """The standard concept a text was mapped to.
+    """The concept a text was mapped to.
 
     Attributes:
         text: The text that was mapped.
-        concept_id: The selected standard concept, or ``None`` when nothing was
-            selected.
+        concept_id: The selected concept, or ``None`` when nothing was selected.
+            A standard concept, unless the coder searched source vocabularies
+            (``AgenticCoder(standard=False)``).
         concept_name: Its name.
         vocabulary_id: Its vocabulary, e.g. ``"LOINC"``.
         concept_code: Its code in that vocabulary.
         domain_id: Its domain, e.g. ``"Measurement"``.
         score: The mapper's confidence, from 0 to 1 (``1 - distance`` for the default
             selector, a confidence level for the agent), when available.
-        standard: Whether the concept is standard. ``None`` when unknown.
+        standard: Whether the concept is standard, from the vocabulary. ``None``
+            when unknown or when nothing was selected.
         rationale: Why the concept was chosen, for coders that explain (the agent).
         trace: The searches made to find it, for coders that search (the agent).
         usage: Tool calls, LLM calls, tokens and seconds spent, when reported. For a
@@ -299,6 +301,17 @@ class AgenticCoder:
     none. See `aatm.concept_search` for the tools and the confidence scale of
     ``score``.
 
+    With ``standard=False`` it codes to the valid concepts of the given vocabularies,
+    standard or not, e.g. ICD-10-CM codes for billing or a coding benchmark:
+
+    ```python
+    coder = AgenticCoder("openai/gpt-5-mini", standard=False)
+    coder.code(["type 2 diabetes with hyperglycemia"], vocabularies=["ICD10CM"])
+    ```
+
+    `vocabularies` is then required. Such concepts are usually not standard, so an
+    `OmopTableBuilder` stores ``0`` for them in a ``*_concept_id`` column.
+
     Args:
         model_id: An `aatm.llm` model id, e.g. ``"openai/gpt-5-mini"``, or a
             `aatm.llm.StructuredLLM`.
@@ -316,6 +329,9 @@ class AgenticCoder:
         settings: Generation settings (`aatm.llm.LLMSettings`), e.g.
             ``{"temperature": 0}`` on models that accept it.
         max_concurrency: Texts searched at the same time.
+        standard: ``False`` codes to the concepts of the requested vocabularies
+            whether standard or not (ICD10CM, ICD10, ICD10PCS...), rather than to
+            standard concepts. A call to `code` can override it.
     """
 
     uses_context = True
@@ -329,6 +345,7 @@ class AgenticCoder:
         top_k: int = 10,
         settings: Any = None,
         max_concurrency: int = 8,
+        standard: bool = True,
     ):
         from aatm.concept_search.agent import ConceptSearchAgent
         from aatm.concept_search.tools import ConceptSearchTools
@@ -352,6 +369,7 @@ class AgenticCoder:
             top_k=top_k,
         )
         self.max_concurrency = max_concurrency
+        self.standard = standard
 
     def cache_identity(self) -> dict[str, Any]:
         """The agent's model, settings, tools and prompts, for `aatm.omop.CachedCoder`.
@@ -360,7 +378,11 @@ class AgenticCoder:
         """
         from aatm.omop.cache import describe_component
 
-        return {"coder": "AgenticCoder", "agent": describe_component(self.agent)}
+        identity = {"coder": "AgenticCoder", "agent": describe_component(self.agent)}
+        if not self.standard:
+            # Only when set, so caches of standard searches keep their keys.
+            identity["standard"] = False
+        return identity
 
     def code(
         self,
@@ -368,9 +390,30 @@ class AgenticCoder:
         domain: Optional[str] = None,
         vocabularies: Optional[Sequence[str]] = None,
         contexts: Optional[Sequence["CodingContext"]] = None,
+        standard: Optional[bool] = None,
     ) -> list[CodedText]:
+        """Code each text, in order.
+
+        Args:
+            texts: The texts.
+            domain: Only concepts of this domain qualify.
+            vocabularies: Only concepts of these vocabularies qualify. Required
+                when searching non-standard concepts.
+            contexts: One `aatm.concept_search.CodingContext` per text.
+            standard: Overrides the coder's ``standard`` for this call.
+
+        Raises:
+            ValueError: If non-standard concepts are searched without
+                `vocabularies`, or the contexts do not match the texts.
+        """
         from aatm.concept_search.agent import CodingContext, run_sync
 
+        if standard is None:
+            standard = self.standard
+        if not standard and not vocabularies:
+            raise ValueError(
+                "Coding to non-standard concepts needs vocabularies, e.g. ['ICD10CM']"
+            )
         if not texts:
             return []
         if contexts is None:
@@ -383,6 +426,7 @@ class AgenticCoder:
                 domain,
                 vocabularies,
                 max_concurrency=self.max_concurrency,
+                standard=standard,
             )
         )
         return [coded_text(text, r) for text, r in zip(texts, results)]
@@ -399,8 +443,7 @@ def coded_text(text: str, result: "ConceptSearchResult") -> CodedText:
         concept_code=concept.concept_code if concept else None,
         domain_id=concept.domain_id if concept else None,
         score=result.score,
-        # The agent only answers with standard concepts.
-        standard=True if concept else None,
+        standard=concept.standard if concept else None,
         rationale=result.rationale,
         trace=result.trace,
         usage=result.usage(),

@@ -65,6 +65,13 @@
   On ACI-bench's 120 test encounters with ICD-10-CM annotations, extraction and
   coding with `gpt-5-mini` reach an exact-code F1 of 77.6 ± 1.1 over 5 runs; see
   `benchmarks/icd10cm_coding`.
+  `AgenticCoder(..., standard=False)`, or `code(..., standard=False)`, does the same
+  for a list of texts, and `CodedText.standard` now says whether the concept is
+  standard instead of always `True`. See
+  [Quick start: ICD-10-CM coding](getting-started/quick_start_icd10cm.md),
+  [Coding to classification vocabularies](getting-started/coding_text.md#coding-to-classification-vocabularies)
+  and the runnable `examples/icd10cm_coding.py`
+  ([#121](https://github.com/precisiondata/aatm/issues/121)).
 - **`aatm init --rate-limit`, `--no-rate-limit` and `--chunk-size`** tune how fast the
   vector database is built. With an API model such as `gemini-embedding-001`, the build
   was held to the model's default of 3000 texts per minute in requests of 100 texts,
@@ -84,6 +91,10 @@
 
 ### Fixes
 
+- **Code lookups in source vocabularies leave out deleted codes.** With
+  `standard=False`, `code_lookup` returned invalid concepts, which the agent could then
+  answer with. Standard lookups still return them, since a deprecated code can map to
+  a standard concept.
 - **`aatm init` no longer runs out of memory building the vocabulary database.** Each
   vocabulary file was read whole into memory before being written: on a full Athena
   download, `CONCEPT_RELATIONSHIP.csv` (2 GB) took about 17 GB and the process was

@@ -13,6 +13,7 @@ can read it without running anything.
 | [06_condition_occurrence](06_condition_occurrence.ipynb) | Diagnoses with a status; what the CDM leaves out | `condition_occurrence` | yes |
 | [07_drug_exposure](07_drug_exposure.ipynb) | Drugs by kind (administered, prescribed, taking); inferred end dates; routes | `drug_exposure` | yes |
 | [08_device_exposure](08_device_exposure.ipynb) | Devices by kind (placed, existing); quantity | `device_exposure` | yes |
+| [icd10cm_coding.py](icd10cm_coding.py) | Extract a note's diagnoses and code them to ICD-10-CM (`standard=False`), with the standard concept each maps to. Needs ICD10CM in the Athena bundle | – | no |
 
 ## Before you run them
 
