@@ -19,6 +19,7 @@ import chromadb
 from chromadb.errors import NotFoundError
 
 from .data_models import RetrievedExpressionMetadata, RetrieverResults, Translation
+from .logs import get_logger
 from .pipeline import PipelineBaseClass
 from .vector_stores import Hit as _Hit
 from .vector_stores import (
@@ -27,6 +28,8 @@ from .vector_stores import (
     VectorStore,
     chroma_query,
 )
+
+logger = get_logger(__name__)
 
 FilterStrategy = Literal["overfetch_fallback", "overfetch", "native", "chroma"]
 """How a `VectorStoreRetriever` applies a `where` metadata filter.
@@ -206,6 +209,39 @@ class BaseRetriever(PipelineBaseClass, ABC):
         return self.retrieve(queries, *args, **kwargs)
 
 
+def check_query_prompts(embedding_function: Any, store: VectorStore) -> bool:
+    """Warn if queries would be embedded with another prompt than the index expects.
+
+    The prompts an index was built with are recorded in its metadata (see
+    `aatm.embedding_functions.prompt_metadata`). Queries embedded with another
+    prompt still find results, only worse ones, so a mismatch is logged rather
+    than raised. Embedding functions without prompts are not checked.
+
+    Returns:
+        ``False`` if the prompts differ, ``True`` otherwise.
+    """
+    prompts = getattr(embedding_function, "prompts", None)
+    prompts_of_index = getattr(embedding_function, "prompts_of_index", None)
+    if prompts is None or not callable(prompts_of_index):
+        return True
+    try:
+        metadata = store.index_metadata()
+    except Exception as error:  # noqa: BLE001 - the check must not block a search
+        logger.debug(f"Could not read the prompts of {store.name}: {error}")
+        return True
+    built_with = prompts_of_index(metadata)
+    if built_with.query == prompts.query:
+        return True
+    logger.warning(
+        f"The index {store.name} expects queries embedded with the prompt "
+        f"{built_with.query!r}, but they are embedded with {prompts.query!r}: "
+        "results will be worse. Create the embedding function with "
+        "prompts=embedding_function.prompts_of_index(store.index_metadata()), "
+        "or load the retriever with aatm.registries.retrievers.load_retriever."
+    )
+    return False
+
+
 class VectorStoreRetriever(BaseRetriever):
     """Retrieve candidate expressions from a vector database.
 
@@ -272,6 +308,7 @@ class VectorStoreRetriever(BaseRetriever):
         """
         self.store = store
         self.embedding_function = embedding_function
+        check_query_prompts(embedding_function, store)
         if filter_strategy is None:
             filter_strategy = (
                 "native" if store.filters_during_search else "overfetch_fallback"
@@ -548,6 +585,7 @@ class ChromaDBRetriever(VectorStoreRetriever):
                 "Build it with: aatm init"
             ) from e
         self.store = ChromaVectorStore(self.collection)
+        check_query_prompts(embedding_function, self.store)
         self._configure(
             top_k,
             where,

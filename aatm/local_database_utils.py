@@ -581,6 +581,47 @@ def needs_metadata_upgrade(index_metadata: Mapping[str, Any]) -> bool:
     return str(index_metadata.get(METADATA_VERSION_KEY)) != METADATA_VERSION
 
 
+def _warn_if_built_with_older_prompts(
+    embedding_function_cls: Any,
+    connection: VectorDbConnection,
+    name: str,
+    mode: str,
+) -> None:
+    """Recommend 'Overwrite' for an index built with other prompts than the model's.
+
+    Repairing such an index keeps its prompts: only rebuilding it gives it the
+    model's current ones. Failing to read the index's metadata is not an error.
+    """
+    try:
+        if mode == "pgvector":
+            metadata = connection.open_store(name).index_metadata()  # type: ignore[attr-defined]
+        elif mode == "pinecone":
+            client = connection.client()
+            metadata = PineconeVectorStore.open(client, name).index_metadata()
+        else:
+            collection = get_existing_collection(connection.client(), name)
+            metadata = None if collection is None else dict(collection.metadata or {})
+            del collection
+            release_chromadb_clients()
+    except Exception as error:  # noqa: BLE001 - only a recommendation
+        logger.debug(f"Could not read the metadata of {name}: {error}")
+        return
+    if metadata is None or not hasattr(embedding_function_cls, "prompts_of_index"):
+        return
+    prompts = embedding_function_cls.prompts_of_index(metadata)
+    if prompts == embedding_function_cls.default_prompts:
+        return
+    current = embedding_function_cls.default_prompts
+    console.print(
+        "[yellow]This vector database was built with older embedding prompts "
+        f"(documents: {prompts.document!r}, queries: {prompts.query!r}). The model "
+        f"is now used with documents: {current.document!r}, queries: "
+        f"{current.query!r}, which finds better matches. Choose 'Overwrite' to "
+        "embed the database again with them; 'Repair' keeps the older prompts."
+        "[/yellow]"
+    )
+
+
 def record_index_metadata(
     connection: VectorDbConnection, name: str, metadata: Mapping[str, Any]
 ) -> None:
@@ -1020,6 +1061,11 @@ def build_local_vector_database(
         connection = ChromaConnection.local(str(vector_db_dir))
         already_exists = vector_db_dir.exists()
 
+    if already_exists and is_local:
+        _warn_if_built_with_older_prompts(
+            spec.embedding_function_cls, connection, collection_name, mode
+        )
+
     if already_exists:
         user_preference = questionary.select(
             (
@@ -1107,8 +1153,22 @@ def build_local_vector_database(
                 requested_dtype,
             )
         model_kwargs["dtype"] = build_dtype
-        collection_metadata = {COLLECTION_DTYPE_KEY: build_dtype}
         console.print(f"Embedding precision: {build_dtype}")
+
+        # Rows added to an existing index are embedded with its own prompts, so
+        # its embeddings stay comparable. See `aatm.embedding_functions`.
+        from aatm.embedding_functions import prompt_metadata
+
+        cls: Any = spec.embedding_function_cls
+        collection_metadata = {COLLECTION_DTYPE_KEY: build_dtype}
+        if hasattr(cls, "prompts_of_index"):
+            prompts = (
+                cls.default_prompts
+                if existing_metadata is None
+                else cls.prompts_of_index(existing_metadata)
+            )
+            model_kwargs["prompts"] = prompts
+            collection_metadata.update(prompt_metadata(prompts))
 
     upgrade = existing_metadata is not None and needs_metadata_upgrade(
         existing_metadata
@@ -1123,6 +1183,12 @@ def build_local_vector_database(
         **(collection_metadata or {}),
         METADATA_VERSION_KEY: METADATA_VERSION,
     }
+    # An existing index gets the metadata it lacks (its prompts, its metadata
+    # version) once the build is done.
+    record_metadata = existing_metadata is not None and any(
+        str(existing_metadata.get(key)) != str(value)
+        for key, value in collection_metadata.items()
+    )
 
     with profiler.time_block("embedding_function_init"):
         embedding_function = spec.embedding_function_cls(
@@ -1321,6 +1387,7 @@ def build_local_vector_database(
     )
     if upgrade:
         console.print(f"Updated the metadata of {tracker.updated_documents} records.")
+    if record_metadata:
         # Recorded last: an interrupted upgrade is completed by the next repair.
         assert existing_metadata is not None
         record_index_metadata(
@@ -1648,6 +1715,29 @@ def _index_pg_table(connection: PgVectorConnection, table_name: str) -> None:
         )
 
 
+def _check_same_embeddings(
+    local_metadata: Mapping[str, Any] | None,
+    remote_metadata: Mapping[str, Any],
+    destination: str,
+    remedy: str,
+) -> None:
+    """Refuse an upload that would mix embeddings of another precision or prompt."""
+    from aatm.embedding_functions import DOCUMENT_PROMPT_KEY
+
+    for key, what, mixed in (
+        (COLLECTION_DTYPE_KEY, "embedding precision", "precisions"),
+        (DOCUMENT_PROMPT_KEY, "document prompt", "prompts"),
+    ):
+        local = (local_metadata or {}).get(key)
+        remote = remote_metadata.get(key)
+        if local != remote:
+            raise ValueError(
+                f"{destination} records {what} {remote!r}, but the local database "
+                f"has {local!r}. Uploading would mix {mixed} in one index; "
+                f"{remedy}."
+            )
+
+
 def _open_or_create_pg_table(
     connection: PgVectorConnection,
     table_name: str,
@@ -1671,14 +1761,12 @@ def _open_or_create_pg_table(
         )
 
     store = connection.open_store(table_name)
-    local_dtype = (collection_metadata or {}).get(COLLECTION_DTYPE_KEY)
-    remote_dtype = store.index_metadata().get(COLLECTION_DTYPE_KEY)
-    if local_dtype != remote_dtype:
-        raise ValueError(
-            f"The PostgreSQL table '{table_name}' records embedding precision "
-            f"{remote_dtype!r}, but the local database has {local_dtype!r}. "
-            "Uploading would mix precisions in one table; drop the table first."
-        )
+    _check_same_embeddings(
+        collection_metadata,
+        store.index_metadata(),
+        f"The PostgreSQL table '{table_name}'",
+        "drop the table first",
+    )
     return store
 
 
@@ -1706,12 +1794,10 @@ def _open_or_create_pinecone_index(
         )
 
     store = PineconeVectorStore.open(client, index_name)
-    local_dtype = (collection_metadata or {}).get(COLLECTION_DTYPE_KEY)
-    remote_dtype = store.index_metadata().get(COLLECTION_DTYPE_KEY)
-    if local_dtype != remote_dtype:
-        raise ValueError(
-            f"The Pinecone index '{index_name}' records embedding precision "
-            f"{remote_dtype!r}, but the local database has {local_dtype!r}. "
-            "Uploading would mix precisions in one index; delete the index first."
-        )
+    _check_same_embeddings(
+        collection_metadata,
+        store.index_metadata(),
+        f"The Pinecone index '{index_name}'",
+        "delete the index first",
+    )
     return store
