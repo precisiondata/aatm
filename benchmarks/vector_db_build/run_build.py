@@ -199,7 +199,7 @@ def search(
     client = chromadb.PersistentClient(path=str(db_dir))
     collection = client.get_collection(collection_name)
     count = collection.count()
-    embeddings = embedding_function(queries)
+    embeddings = embedding_function.embed_query(queries)
     result = collection.query(
         query_embeddings=embeddings, n_results=TOP_K, include=["distances"]
     )
