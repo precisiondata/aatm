@@ -214,3 +214,21 @@ Half precision changes the embeddings slightly, so AATM never mixes precisions i
 - when no precision is requested, repairs a database in the precision it was built with;
 - refuses to repair a database built before AATM recorded precision, since its precision cannot be checked;
 - encodes search queries in the database's precision, falling back to `float32` with a warning if this machine cannot run it.
+
+### Embedding prompts
+
+Local models embed the names they index (documents) and the texts searched for (queries) with different prompts, as they were trained:
+
+| Model | Documents | Queries |
+|---|---|---|
+| EmbeddingGemma | `document` (`title: none | text: `) | `query` (`task: search result | query: `) |
+| Qwen3 Embedding | none | `query` (its retrieval instruction) |
+
+With the prompts, short queries find better matches: over all ICD-10-CM names, `Hypertension` finds I10 *Essential (primary) hypertension* among the ten nearest with EmbeddingGemma, and not among the thirty nearest without them.
+
+AATM records the prompts in the vector database (`aatm_document_prompt`, `aatm_query_prompt`) and:
+
+- encodes search queries with the prompt the database records. A database built before AATM recorded prompts is searched as it was built: without prompts for EmbeddingGemma, with the query instruction on both sides for Qwen3 Embedding. A warning recommends rebuilding it;
+- repairs a database with the prompts it was built with, so its embeddings stay comparable, and recommends **Overwrite**, which embeds it again with the model's prompts, when they are older;
+- refuses to upload a local database to an index built with other prompts;
+- logs a warning when a retriever is given an embedding function whose query prompt differs from the database's. `aatm.registries.retrievers.load_retriever` chooses the right one.

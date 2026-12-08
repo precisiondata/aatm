@@ -105,6 +105,18 @@
   `--concurrency 4` embedded about 2.5 times as many texts per second as one request
   at a time.
 
+- **Query and document prompts for local embedding models**
+  ([#125](https://github.com/precisiondata/aatm/issues/125)). EmbeddingGemma now embeds
+  indexed names with its `document` prompt and queries with its `query` prompt, and
+  Qwen3 Embedding uses its instruction for queries only, as the models were trained.
+  Over all ICD-10-CM names, `Hypertension` finds I10 among the ten nearest names, which
+  were not among the thirty nearest before; on 20 clinical notes, 23 of their 43 codes
+  were among the ten nearest names of a mention instead of 20. The vector database
+  records the prompts (`aatm_document_prompt`, `aatm_query_prompt`), searches use the
+  ones it records, and a retriever whose query prompt differs from them logs a warning.
+  Local embedding functions have an `embed_query` method for queries. See
+  [Embedding prompts](getting-started/env.md#embedding-prompts).
+
 ### Fixes
 
 - **`aatm init` with a single standard vocabulary.** The dataset queries listed the
@@ -128,6 +140,11 @@
   index holds, without embedding them again, and embeds only the codes it lacked. An
   index you keep as it is still works: source-vocabulary searches fall back to the
   earlier behaviour.
+- **Rebuild EmbeddingGemma and Qwen3 Embedding indexes** to search them with the
+  prompts: run `aatm init` and choose *Overwrite* for the vector database, which embeds
+  every name again. *Repair* keeps the prompts the index was built with, since mixing
+  them would make its embeddings incomparable. An index you keep is still searched as
+  it was built, with a warning. API models (Gemini, OpenAI) are unchanged.
 
 ## 0.4.0
 
