@@ -32,7 +32,7 @@ class FakeSentenceTransformer:
         self.encode_calls: list[dict[str, Any]] = []
         self.encoded_texts: list[list[str]] = []
         self.tokenizer = FakeTokenizer()
-        self.prompts = {"query": "Instruct: find"}
+        self.prompts = {"query": "Instruct: find", "document": "title: none"}
         self.default_prompt_name = None
         self.max_seq_length = 100
         FakeSentenceTransformer.instances.append(self)
@@ -106,8 +106,9 @@ def test_local_models_batch_by_token_length_and_keep_input_order(fake_st):
 
 
 def test_local_models_fill_batches_up_to_token_budget(fake_st):
-    function = ef.GemmaEmbeddingFunction(
-        model=ef.GemmaEmbeddingModels.EMBEDDING_GEMMA_300M.value,
+    # Qwen3 encodes documents without a prompt, so a text's tokens are its words.
+    function = ef.Qwen3EmbeddingFunction(
+        model=ef.Qwen3EmbeddingModels.QWEN3_06B.value,
         max_batch_tokens=8,
     )
     texts = ["a b c d"] * 3 + ["a"] * 10
@@ -120,11 +121,19 @@ def test_local_models_fill_batches_up_to_token_budget(fake_st):
 
 
 def test_token_lengths_include_prompt_and_respect_max_length(fake_st):
-    function = ef.Qwen3EmbeddingFunction(model=ef.Qwen3EmbeddingModels.QWEN3_06B.value)
+    function = ef.GemmaEmbeddingFunction(
+        model=ef.GemmaEmbeddingModels.EMBEDDING_GEMMA_300M.value
+    )
     fake_st.instances[0].max_seq_length = 5
 
-    # The "query" prompt adds two tokens.
+    # The "document" prompt adds two tokens.
     assert function.token_lengths(["a", "a b", "a b c d e f"]) == [3, 4, 5]
+
+
+def test_token_lengths_without_prompt(fake_st):
+    function = ef.Qwen3EmbeddingFunction(model=ef.Qwen3EmbeddingModels.QWEN3_06B.value)
+    # Qwen3 encodes documents without its instruction.
+    assert function.token_lengths(["a", "a b"]) == [1, 2]
 
 
 @pytest.mark.parametrize(
@@ -141,18 +150,64 @@ def test_plan_batches(lengths, batch_size, max_batch_tokens, expected):
     assert ef.plan_batches(lengths, batch_size, max_batch_tokens) == expected
 
 
-def test_qwen3_encodes_with_query_prompt(fake_st):
+def test_qwen3_encodes_only_queries_with_its_instruction(fake_st):
     function = ef.Qwen3EmbeddingFunction(model=ef.Qwen3EmbeddingModels.QWEN3_06B.value)
     function(["a"])
-    assert fake_st.instances[0].encode_calls[0]["prompt_name"] == "query"
+    function.embed_query(["a"])
+    document_call, query_call = fake_st.instances[0].encode_calls
+    assert "prompt_name" not in document_call
+    assert query_call["prompt_name"] == "query"
 
 
-def test_gemma_encodes_without_prompt(fake_st):
+def test_gemma_encodes_documents_and_queries_with_their_prompts(fake_st):
     function = ef.GemmaEmbeddingFunction(
         model=ef.GemmaEmbeddingModels.EMBEDDING_GEMMA_300M.value
     )
     function(["a"])
-    assert "prompt_name" not in fake_st.instances[0].encode_calls[0]
+    function.embed_query(["a"])
+    document_call, query_call = fake_st.instances[0].encode_calls
+    assert document_call["prompt_name"] == "document"
+    assert query_call["prompt_name"] == "query"
+
+
+def test_prompts_can_be_chosen(fake_st):
+    function = ef.GemmaEmbeddingFunction(
+        model=ef.GemmaEmbeddingModels.EMBEDDING_GEMMA_300M.value,
+        prompts=ef.Prompts(document=None, query=None),
+    )
+    function(["a"])
+    function.embed_query(["a"])
+    assert all("prompt_name" not in call for call in fake_st.instances[0].encode_calls)
+
+
+@pytest.mark.parametrize(
+    "prompts",
+    [
+        ef.Prompts(document="document", query="query"),
+        ef.Prompts(document=None, query="query"),
+        ef.Prompts(document=None, query=None),
+    ],
+)
+def test_prompt_metadata_round_trip(prompts):
+    metadata = ef.prompt_metadata(prompts)
+    # Pinecone tags and ChromaDB metadata hold strings, not None.
+    assert all(isinstance(value, str) for value in metadata.values())
+    assert ef.recorded_prompts(metadata) == prompts
+
+
+@pytest.mark.parametrize(
+    ("cls", "legacy"),
+    [
+        (ef.GemmaEmbeddingFunction, ef.Prompts(document=None, query=None)),
+        (ef.Qwen3EmbeddingFunction, ef.Prompts(document="query", query="query")),
+    ],
+)
+def test_index_without_recorded_prompts_has_legacy_prompts(cls, legacy):
+    # Indexes built before AATM recorded prompts keep being searched as built.
+    assert cls.prompts_of_index({"aatm_embedding_dtype": "float32"}) == legacy
+    assert cls.prompts_of_index(None) == legacy
+    recorded = ef.prompt_metadata(cls.default_prompts)
+    assert cls.prompts_of_index(recorded) == cls.default_prompts
 
 
 @pytest.mark.parametrize(

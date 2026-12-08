@@ -48,6 +48,11 @@ Notes:
     available, otherwise CPU. SentenceTransformers-based
     models are initialized with left-padding tokenizer behavior in this
     module.
+
+    Local models embed the indexed names (documents) and the searched texts
+    (queries) with different prompts: calling the function embeds documents,
+    `embed_query` embeds queries. The prompts an index was built with are
+    recorded in its metadata (see `prompt_metadata`).
 """
 
 import asyncio
@@ -55,7 +60,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from functools import partial
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Mapping, NamedTuple
 from chromadb import Documents, EmbeddingFunction, Embeddings
 from aatm.llm.gemini import gemini_client
 from aatm.llm.limits import get_rate_limiter
@@ -75,6 +80,47 @@ from aatm.precision import (
 )
 
 dotenv.load_dotenv()
+
+
+DOCUMENT_PROMPT_KEY = "aatm_document_prompt"
+"""Index metadata key that records the prompt the indexed names were embedded with."""
+
+QUERY_PROMPT_KEY = "aatm_query_prompt"
+"""Index metadata key that records the prompt queries must be embedded with."""
+
+NO_PROMPT = "none"
+"""Recorded for "no prompt": index metadata cannot hold ``None`` everywhere."""
+
+
+class Prompts(NamedTuple):
+    """Names of the SentenceTransformers prompts of documents and queries.
+
+    ``None`` embeds the text as it is. The names are keys of the model's
+    ``prompts`` (its ``config_sentence_transformers.json``).
+    """
+
+    document: str | None
+    query: str | None
+
+
+def prompt_metadata(prompts: Prompts) -> dict[str, str]:
+    """The index metadata that records ``prompts``."""
+    return {
+        DOCUMENT_PROMPT_KEY: prompts.document or NO_PROMPT,
+        QUERY_PROMPT_KEY: prompts.query or NO_PROMPT,
+    }
+
+
+def recorded_prompts(metadata: Mapping[str, Any] | None) -> Prompts | None:
+    """The prompts recorded in an index's metadata, ``None`` if there are none."""
+    if not metadata or DOCUMENT_PROMPT_KEY not in metadata:
+        return None
+
+    def name(key: str) -> str | None:
+        value = metadata.get(key)
+        return None if value in (None, "", NO_PROMPT) else str(value)
+
+    return Prompts(document=name(DOCUMENT_PROMPT_KEY), query=name(QUERY_PROMPT_KEY))
 
 
 class ApiEmbeddingFunction(EmbeddingFunction):
@@ -241,10 +287,16 @@ def plan_batches(
 class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
     """Shared base for embedding models run locally with SentenceTransformers.
 
-    Subclasses only choose which model identifiers they accept and which extra
-    arguments they pass to `SentenceTransformer.encode`. Loading, device
-    placement and batching live here so every local model behaves the same way
-    when the vector database is built.
+    Subclasses only choose which model identifiers they accept, which prompts
+    they encode documents and queries with, and which extra arguments they pass
+    to `SentenceTransformer.encode`. Loading, device placement and batching live
+    here so every local model behaves the same way when the vector database is
+    built.
+
+    Calling the function embeds documents, the names the vector database
+    indexes, with the ``document`` prompt; `embed_query` embeds the searched
+    texts with the ``query`` prompt. Both must match the prompts the index was
+    built with, which its metadata records: `prompts_of_index` reads them.
 
     The model is loaded onto the device returned by `aatm.device.get_device()`
     (CUDA, MPS or CPU), in the precision chosen by
@@ -262,12 +314,19 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
         max_batch_tokens: Padded tokens per forward pass. When set, it replaces
             ``batch_size``: batches of short texts hold more texts. The vector
             database builder measures the best value on CUDA.
+        prompts: Prompts documents and queries are encoded with.
     """
 
     is_local: ClassVar[bool] = True
 
     encode_kwargs: ClassVar[dict[str, Any]] = {}
     """Extra keyword arguments passed to every `SentenceTransformer.encode` call."""
+
+    default_prompts: ClassVar[Prompts] = Prompts(document=None, query=None)
+    """Prompts new indexes are built and searched with."""
+
+    legacy_prompts: ClassVar[Prompts] = Prompts(document=None, query=None)
+    """Prompts of indexes built before AATM recorded them in the index metadata."""
 
     unsupported_dtypes: ClassVar[frozenset[str]] = frozenset()
     """Precisions known to produce broken embeddings with this model."""
@@ -278,6 +337,7 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
         batch_size: int = 32,
         dtype: str | None = None,
         max_batch_tokens: int | None = None,
+        prompts: Prompts | None = None,
     ) -> None:
         """Load the model onto the selected device.
 
@@ -290,6 +350,9 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
                 and otherwise the precision the checkpoint is stored in.
             max_batch_tokens: Padded tokens per forward pass. When set, it
                 replaces ``batch_size``. See `plan_batches`.
+            prompts: Prompts to encode documents and queries with. Defaults to
+                ``default_prompts``. Pass `prompts_of_index` to search, or add
+                to, an existing index.
 
         Returns:
             None
@@ -323,17 +386,29 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
         self.model.eval()
         self.batch_size = batch_size
         self.max_batch_tokens = max_batch_tokens
+        self.prompts = self.default_prompts if prompts is None else Prompts(*prompts)
+
+    @classmethod
+    def prompts_of_index(cls, metadata: Mapping[str, Any] | None) -> Prompts:
+        """The prompts an index was built with, from its metadata.
+
+        An index that records none was built before AATM recorded them, with
+        ``legacy_prompts``.
+        """
+        return recorded_prompts(metadata) or cls.legacy_prompts
 
     def token_lengths(self, texts: Sequence[str]) -> list[int]:
-        """Return the number of tokens the model sees for each text.
+        """Return the number of tokens the model sees for each document.
 
-        Includes the encode prompt and special tokens, and is capped at the
+        Includes the document prompt and special tokens, and is capped at the
         model's maximum sequence length, like the encoding itself.
         """
+        return self._token_lengths(texts, self.prompts.document)
+
+    def _token_lengths(
+        self, texts: Sequence[str], prompt_name: str | None
+    ) -> list[int]:
         tokenizer = self.model.tokenizer
-        prompt_name = self.encode_kwargs.get(
-            "prompt_name", getattr(self.model, "default_prompt_name", None)
-        )
         prompt = self.model.prompts.get(prompt_name, "") if prompt_name else ""
         prompt_tokens = (
             len(tokenizer(prompt, add_special_tokens=False)["input_ids"])
@@ -347,10 +422,10 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
         ]
 
     def __call__(self, input: Documents) -> Embeddings:
-        """Generate embeddings for the provided documents.
+        """Embed documents, the names a vector database indexes.
 
-        Texts are batched by token length (see `plan_batches`), so little of
-        the GPU's work goes to padding.
+        Texts are encoded with the document prompt and batched by token length
+        (see `plan_batches`), so little of the GPU's work goes to padding.
 
         Args:
             input: Documents to be embedded.
@@ -358,13 +433,31 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
         Returns:
             One float32 vector per document, already on the CPU, in input order.
         """
-        texts = list(input)
+        return self._encode(list(input), self.prompts.document)
+
+    def embed_query(self, input: Documents) -> Embeddings:
+        """Embed queries, the texts searched for, with the query prompt.
+
+        ChromaDB and the retrievers of `aatm.retrievers` call this for queries.
+
+        Args:
+            input: Queries to be embedded.
+
+        Returns:
+            One float32 vector per query, already on the CPU, in input order.
+        """
+        return self._encode(list(input), self.prompts.query)
+
+    def _encode(self, texts: list[str], prompt_name: str | None) -> Embeddings:
         if not texts:
             return []
 
         batches = plan_batches(
-            self.token_lengths(texts), self.batch_size, self.max_batch_tokens
+            self._token_lengths(texts, prompt_name),
+            self.batch_size,
+            self.max_batch_tokens,
         )
+        prompt_kwargs = {"prompt_name": prompt_name} if prompt_name else {}
         embeddings: list[Any] = [None] * len(texts)
         with torch.inference_mode():
             for batch in batches:
@@ -372,6 +465,7 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
                     [texts[i] for i in batch],
                     batch_size=len(batch),
                     convert_to_numpy=True,
+                    **prompt_kwargs,
                     **self.encode_kwargs,
                 )
                 for index, vector in zip(batch, encoded):
@@ -382,10 +476,13 @@ class LocalSentenceTransformerEmbeddingFunction(EmbeddingFunction):
 class Qwen3EmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
     """Embed documents using a Qwen3 SentenceTransformer model.
 
-    Documents are encoded with the model's ``"query"`` prompt.
+    Queries are encoded with the model's ``"query"`` instruction and documents
+    without one, as Qwen3-Embedding is trained. Indexes built before AATM
+    recorded the prompts encoded documents with the ``"query"`` instruction too.
     """
 
-    encode_kwargs: ClassVar[dict[str, Any]] = {"prompt_name": "query"}
+    default_prompts: ClassVar[Prompts] = Prompts(document=None, query="query")
+    legacy_prompts: ClassVar[Prompts] = Prompts(document="query", query="query")
 
     def __init__(
         self,
@@ -393,6 +490,7 @@ class Qwen3EmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
         batch_size: int = 32,
         dtype: str | None = None,
         max_batch_tokens: int | None = None,
+        prompts: Prompts | None = None,
         *args: Any,
         **kwargs: Any,
     ) -> None:
@@ -405,6 +503,8 @@ class Qwen3EmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
             dtype: Precision to load the model in. See
                 `LocalSentenceTransformerEmbeddingFunction`.
             max_batch_tokens: Padded tokens per forward pass. See
+                `LocalSentenceTransformerEmbeddingFunction`.
+            prompts: Prompts of documents and queries. See
                 `LocalSentenceTransformerEmbeddingFunction`.
             *args: Additional positional arguments accepted for interface
                 compatibility.
@@ -423,6 +523,7 @@ class Qwen3EmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
             batch_size=batch_size,
             dtype=dtype,
             max_batch_tokens=max_batch_tokens,
+            prompts=prompts,
         )
 
 
@@ -439,11 +540,17 @@ class GemmaEmbeddingModels(Enum):
 class GemmaEmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
     """Embed documents using a Gemma SentenceTransformer model.
 
+    Documents are encoded with EmbeddingGemma's ``"document"`` prompt
+    (``title: none | text: ``) and queries with its ``"query"`` prompt
+    (``task: search result | query: ``), as the model is trained. Indexes built
+    before AATM recorded the prompts used none.
+
     EmbeddingGemma does not support ``float16``; use ``bfloat16`` or
     ``float32``.
     """
 
     unsupported_dtypes: ClassVar[frozenset[str]] = frozenset({"float16"})
+    default_prompts: ClassVar[Prompts] = Prompts(document="document", query="query")
 
     def __init__(
         self,
@@ -451,6 +558,7 @@ class GemmaEmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
         batch_size: int = 32,
         dtype: str | None = None,
         max_batch_tokens: int | None = None,
+        prompts: Prompts | None = None,
         *args: Any,
         **kwargs: Any,
     ) -> None:
@@ -463,6 +571,8 @@ class GemmaEmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
             dtype: Precision to load the model in. See
                 `LocalSentenceTransformerEmbeddingFunction`.
             max_batch_tokens: Padded tokens per forward pass. See
+                `LocalSentenceTransformerEmbeddingFunction`.
+            prompts: Prompts of documents and queries. See
                 `LocalSentenceTransformerEmbeddingFunction`.
             *args: Additional positional arguments accepted for interface
                 compatibility.
@@ -481,6 +591,7 @@ class GemmaEmbeddingFunction(LocalSentenceTransformerEmbeddingFunction):
             batch_size=batch_size,
             dtype=dtype,
             max_batch_tokens=max_batch_tokens,
+            prompts=prompts,
         )
 
 
