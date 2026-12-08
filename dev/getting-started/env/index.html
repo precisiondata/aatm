@@ -722,6 +722,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Embedding precision">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#embedding-prompts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Embedding prompts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -2575,6 +2592,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Embedding precision">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#embedding-prompts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Embedding prompts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -2993,6 +3027,37 @@
 <li>when no precision is requested, repairs a database in the precision it was built with;</li>
 <li>refuses to repair a database built before AATM recorded precision, since its precision cannot be checked;</li>
 <li>encodes search queries in the database's precision, falling back to <code>float32</code> with a warning if this machine cannot run it.</li>
+</ul>
+<h3 id="embedding-prompts">Embedding prompts</h3>
+<p>Local models embed the names they index (documents) and the texts searched for (queries) with different prompts, as they were trained:</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Documents</th>
+<th>Queries</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>EmbeddingGemma</td>
+<td><code>document</code> (<code>title: none | text:</code>)</td>
+<td><code>query</code> (<code>task: search result | query:</code>)</td>
+</tr>
+<tr>
+<td>Qwen3 Embedding</td>
+<td>none</td>
+<td><code>query</code> (its retrieval instruction)</td>
+</tr>
+</tbody>
+</table>
+<p>With the prompts, short queries find better matches: over all ICD-10-CM names, <code>Hypertension</code> finds I10 <em>Essential (primary) hypertension</em> among the ten nearest with EmbeddingGemma, and not among the thirty nearest without them.</p>
+<p>AATM records the prompts in the vector database (<code>aatm_document_prompt</code>, <code>aatm_query_prompt</code>) and:</p>
+<ul>
+<li>encodes search queries with the prompt the database records. A database built before AATM recorded prompts is searched as it was built: without prompts for EmbeddingGemma, with the query instruction on both sides for Qwen3 Embedding. A warning recommends rebuilding it;</li>
+<li>repairs a database with the prompts it was built with, so its embeddings stay comparable, and recommends <strong>Overwrite</strong>, which embeds it again with the model's prompts, when they are older;</li>
+<li>refuses to upload a local database to an index built with other prompts;</li>
+<li>logs a warning when a retriever is given an embedding function whose query prompt differs from the database's. <code>aatm.registries.retrievers.load_retriever</code> chooses the right one.</li>
 </ul>
 
 
