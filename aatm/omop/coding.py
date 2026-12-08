@@ -332,6 +332,8 @@ class AgenticCoder:
         standard: ``False`` codes to the concepts of the requested vocabularies
             whether standard or not (ICD10CM, ICD10, ICD10PCS...), rather than to
             standard concepts. A call to `code` can override it.
+        instructions: Rules for every text, e.g. coding guidelines, appended to
+            the agent's system prompt: see `ConceptSearchAgent`.
     """
 
     uses_context = True
@@ -346,6 +348,7 @@ class AgenticCoder:
         settings: Any = None,
         max_concurrency: int = 8,
         standard: bool = True,
+        instructions: Optional[str] = None,
     ):
         from aatm.concept_search.agent import ConceptSearchAgent
         from aatm.concept_search.tools import ConceptSearchTools
@@ -367,6 +370,7 @@ class AgenticCoder:
             max_tool_calls=max_tool_calls,
             settings=settings,
             top_k=top_k,
+            instructions=instructions,
         )
         self.max_concurrency = max_concurrency
         self.standard = standard

@@ -119,6 +119,8 @@ class AgenticSelector(BaseSelector):
         top_k: Results per search.
         settings: See `ConceptSearchAgent`.
         max_concurrency: Texts searched at the same time.
+        instructions: Rules for every text, appended to the agent's system
+            prompt: see `ConceptSearchAgent`.
     """
 
     uses_context = True
@@ -134,6 +136,7 @@ class AgenticSelector(BaseSelector):
         top_k: int = 10,
         settings: Optional[LLMSettings | dict[str, Any]] = None,
         max_concurrency: int = 8,
+        instructions: Optional[str] = None,
         *args: Any,
         **kwargs: Any,
     ) -> None:
@@ -153,6 +156,7 @@ class AgenticSelector(BaseSelector):
         self.top_k = top_k
         self.settings = settings
         self.max_concurrency = max_concurrency
+        self.instructions = (instructions or "").strip() or None
         self.agent: Optional[ConceptSearchAgent] = None
         if retriever is not None or vocabulary is not None:
             self.bind(retriever)
@@ -169,6 +173,7 @@ class AgenticSelector(BaseSelector):
                 max_tool_calls=self.max_tool_calls,
                 settings=self.settings,
                 top_k=self.top_k,
+                instructions=self.instructions,
             )
         else:
             self.agent.tools = tools
