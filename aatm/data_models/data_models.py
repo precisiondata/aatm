@@ -58,14 +58,17 @@ class ExpressionOrigin(Enum):
 
     This enum identifies whether an expression comes directly from a
     standard concept, from a synonym of a standard concept, from a
-    mapped non-standard concept, or from a synonym of a mapped
-    non-standard concept.
+    mapped non-standard concept, from a synonym of a mapped
+    non-standard concept, or from a concept of a source vocabulary that
+    maps to none of the indexed standard vocabularies.
     """
 
     STANDARD_CONCEPT = "standard_concept"
     STANDARD_CONCEPT_SYNONYM = "standard_concept_synonym"
     NON_STANDARD_CONCEPT = "mapped_non_standard_concept"
     NON_STANDARD_CONCEPT_SYNONYM = "mapped_non_standard_concept_synonym"
+    SOURCE_CONCEPT = "source_concept"
+    """A concept of a source vocabulary that maps to no indexed standard concept."""
 
 
 class StandardVocabulary(Enum):
@@ -96,7 +99,14 @@ class ExpressionMetadata(BaseModel):
             associated with the expression.
         expression_origin: Origin of the expression in relation to
             standard or non-standard concepts.
-        std_concept_id: Identifier of the mapped standard concept.
+        expression_vocabulary_id: Vocabulary of the expression's own
+            concept, e.g. ``ICD10CM`` for an ICD-10-CM name. ``None`` in
+            indexes built before it was recorded.
+        expression_domain_id: Domain of the expression's own concept.
+        std_concept_id: Identifier of the mapped standard concept, or
+            ``None`` for a source concept that maps to none
+            (`ExpressionOrigin.SOURCE_CONCEPT`), as are the other ``std_``
+            fields.
         std_concept_name: Name of the mapped standard concept.
         std_vocabulary_id: Standard vocabulary to which the mapped
             concept belongs.
@@ -110,11 +120,14 @@ class ExpressionMetadata(BaseModel):
     expression: Optional[str]
     expression_concept_id: Optional[str]
     expression_origin: Optional[ExpressionOrigin]
-    std_concept_id: Optional[str]
-    std_concept_name: Optional[str]
-    std_vocabulary_id: Optional[StandardVocabulary]
-    std_vocabulary_code: Optional[str]
-    std_domain_id: Optional[str]
+    std_concept_id: Optional[str] = None
+    std_concept_name: Optional[str] = None
+    std_vocabulary_id: Optional[StandardVocabulary] = None
+    std_vocabulary_code: Optional[str] = None
+    std_domain_id: Optional[str] = None
+    # Not part of `expression_id`, so the ids of earlier indexes still match.
+    expression_vocabulary_id: Optional[str] = None
+    expression_domain_id: Optional[str] = None
 
     @field_validator("expression_origin", mode="before")
     def validate_expression_origin(cls, value: Any) -> ExpressionOrigin:
@@ -134,7 +147,7 @@ class ExpressionMetadata(BaseModel):
         "expression_concept_id", "std_concept_id", "std_vocabulary_code", mode="before"
     )
     @classmethod
-    def validate_concept_id(cls, value: Any) -> str:
+    def validate_concept_id(cls, value: Any) -> Optional[str]:
         """Convert concept-related values to strings before validation.
 
         This validator normalizes concept identifier fields by coercing the
@@ -145,8 +158,11 @@ class ExpressionMetadata(BaseModel):
             value: Raw value provided for a concept-related field.
 
         Returns:
-            The normalized string representation of the input value.
+            The normalized string representation of the input value, or
+            ``None`` for a missing value.
         """
+        if value is None or (isinstance(value, float) and value != value):
+            return None
         return str(value)
 
     def model_post_init(self, *args: Any, **kwargs: Any) -> None:
@@ -183,15 +199,18 @@ class ExpressionMetadata(BaseModel):
         This method returns the model data as a plain dictionary and
         replaces enum instances in `expression_origin` and
         `std_vocabulary_id` with their raw `.value` representations.
+        Missing values are left out: vector databases such as Pinecone
+        store no null metadata.
 
         Returns:
             A dictionary representation of the model with enum fields
             serialized as plain values.
         """
         model_dict = self.model_dump()
-        model_dict["expression_origin"] = model_dict["expression_origin"].value
-        model_dict["std_vocabulary_id"] = model_dict["std_vocabulary_id"].value
-        return model_dict
+        for key in ("expression_origin", "std_vocabulary_id"):
+            if model_dict[key] is not None:
+                model_dict[key] = model_dict[key].value
+        return {key: value for key, value in model_dict.items() if value is not None}
 
 
 class Translation(BaseModel):

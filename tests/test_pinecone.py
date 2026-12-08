@@ -568,6 +568,33 @@ def test_pinecone_repair_only_embeds_missing_rows(
     assert index_store(pinecone_project).count() == 290
 
 
+def test_pinecone_repair_brings_an_older_index_up_to_date(
+    pinecone_project, fake_project, monkeypatch
+):
+    import pandas as pd
+
+    ldu.build_local_vector_database("fake-model", chunk_size=100, vector_db="pinecone")
+    client = pinecone_project.client()
+    name = "aatm-expressions-fake-model"
+    client.configure_index(name, tags={ldu.METADATA_VERSION_KEY: "1"})
+    path = fake_project.parent.parent / "datasets/standard_concept.csv"
+    df = pd.read_csv(path)
+    df["expression_vocabulary_id"] = "SNOMED"
+    df.to_csv(path, index=False)
+    FakeEmbeddingFunction.calls = []
+    answer_prompt(monkeypatch, "Repair")
+
+    ldu.build_local_vector_database("fake-model", chunk_size=100, vector_db="pinecone")
+
+    assert embedded_texts() == 0
+    store = index_store(pinecone_project)
+    assert store.count() == 280
+    assert store.index_metadata()[ldu.METADATA_VERSION_KEY] == ldu.METADATA_VERSION
+    hits = store.query([[0.0] * 4], top_k=300)[0]
+    vocabularies = [m.get("expression_vocabulary_id") for _, m in hits]
+    assert vocabularies.count("SNOMED") == 250  # the rows of standard_concept.csv
+
+
 def test_pinecone_overwrite_recreates_the_index(pinecone_project, monkeypatch):
     ldu.build_local_vector_database("fake-model", chunk_size=100, vector_db="pinecone")
     FakeEmbeddingFunction.calls = []
@@ -611,7 +638,10 @@ def test_pinecone_index_records_the_precision(
     )
 
     store = index_store(connection, "aatm-expressions-fake-local")
-    assert store.index_metadata() == {"aatm_embedding_dtype": "bfloat16"}
+    assert store.index_metadata() == {
+        "aatm_embedding_dtype": "bfloat16",
+        ldu.METADATA_VERSION_KEY: ldu.METADATA_VERSION,
+    }
     assert store.count() == 20
 
 

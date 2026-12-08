@@ -334,7 +334,10 @@ class VectorStoreRetriever(BaseRetriever):
         Args:
             queries: List of query strings to search for.
             where: Optional metadata filter to apply to this retrieval call. If
-                not provided, the retriever's default filter is used.
+                not provided, the retriever's default filter is used. Without
+                any filter, the names of source concepts that map to no standard
+                concept (`ExpressionOrigin.SOURCE_CONCEPT`) are left out, so
+                fewer than ``top_k`` results can come back.
             top_k: Optional number of results to return per query. If not
                 provided, the retriever's default ``top_k`` value is used.
             filter_strategy: Optional override of the retriever's
@@ -360,6 +363,12 @@ class VectorStoreRetriever(BaseRetriever):
         hits: list[list[_Hit]]
         if not where:
             hits = self._query(query_texts=queries, n_results=n_results)
+            # Names of source concepts that map to no standard concept are only
+            # for searches filtered to their vocabularies.
+            hits = [
+                [hit for hit in query_hits if hit[1].get("std_concept_id") is not None]
+                for query_hits in hits
+            ]
         elif strategy in ("native", "chroma") or (
             strategy == "overfetch_fallback" and not is_supported_filter(where)
         ):

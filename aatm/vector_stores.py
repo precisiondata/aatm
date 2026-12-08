@@ -120,6 +120,22 @@ class VectorStore(ABC):
                 batch that reached the server before an error is not duplicated.
         """
 
+    def update_metadata(
+        self, ids: Sequence[str], metadatas: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Replace the metadata of stored records, keeping their embeddings.
+
+        Used to bring an index built by an earlier version up to date without
+        embedding its records again. IDs that are not stored are ignored.
+
+        Args:
+            ids: Record IDs.
+            metadatas: Each record's new metadata, whole.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} cannot update the metadata of its records"
+        )
+
     @abstractmethod
     def count(self) -> int:
         """Return the number of stored records."""
@@ -204,6 +220,15 @@ class ChromaVectorStore(VectorStore):
             self.collection.add(**batch)
         else:
             self.collection.upsert(**batch)
+
+    def update_metadata(
+        self, ids: Sequence[str], metadatas: Sequence[Mapping[str, Any]]
+    ) -> None:
+        # Without documents or embeddings, ChromaDB embeds nothing again.
+        if ids:
+            self.collection.update(
+                ids=list(ids), metadatas=[dict(m) for m in metadatas]
+            )
 
     def count(self) -> int:
         return int(self.collection.count())
@@ -632,6 +657,38 @@ class PineconeVectorStore(VectorStore):
             self._retry(lambda _: self.index.upsert(vectors=batch, show_progress=False))
 
         _parallel_map(one, plan_upsert_batches(records), self.write_concurrency)
+
+    def update_metadata(
+        self, ids: Sequence[str], metadatas: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Fetch the records' vectors and upsert them with the new metadata.
+
+        One fetch per `fetch_batch_size` records, instead of one ``update``
+        request per record.
+        """
+        by_id = dict(zip(ids, metadatas))
+
+        def one(batch: Sequence[str]) -> None:
+            response = self._retry(lambda _: self.index.fetch(ids=list(batch)))
+            stored = _get(response, "vectors") or {}
+            records = [
+                {
+                    "id": identifier,
+                    "values": list(_get(vector, "values")),
+                    "metadata": to_pinecone_metadata(by_id[identifier]),
+                }
+                for identifier, vector in stored.items()
+            ]
+            for upsert in plan_upsert_batches(records):
+                self._retry(
+                    lambda _: self.index.upsert(vectors=upsert, show_progress=False)
+                )
+
+        _parallel_map(
+            one,
+            list(_chunks(list(by_id), self.fetch_batch_size)),
+            self.write_concurrency,
+        )
 
     def count(self) -> int:
         stats = self._retry(lambda _: self.index.describe_index_stats())

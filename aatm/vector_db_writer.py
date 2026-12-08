@@ -59,11 +59,14 @@ class WriteAck:
         seq: Sequence number the parent gave the batch.
         n_added: Number of rows in the batch.
         add_seconds: Time ``Collection.add`` took in the writer process.
+        updated: Whether the batch updated the metadata of stored rows (see
+            `VectorStoreWriterProcess.update_metadata`) instead of adding rows.
     """
 
     seq: int
     n_added: int
     add_seconds: float
+    updated: bool = False
 
 
 def _writer_main(
@@ -107,6 +110,10 @@ def _writer_main(
         while (request := add_requests.get()) is not _STOP:
             seq, ids, embeddings, documents, metadatas = request
             started = time.perf_counter()
+            if embeddings is None:
+                retrying(lambda _: store.update_metadata(ids, metadatas))
+                events.put(("updated", seq, len(ids), time.perf_counter() - started))
+                continue
             retrying(
                 partial(
                     write,
@@ -258,6 +265,18 @@ class VectorStoreWriterProcess:
             except queue.Full:
                 self._raise_if_dead()
 
+    def update_metadata(
+        self, seq: int, ids: list[str], metadatas: list[dict[str, Any]]
+    ) -> None:
+        """Queue new metadata for stored rows, keeping their embeddings.
+
+        Acknowledged like `add`, with a `WriteAck` whose ``updated`` is true.
+
+        Raises:
+            VectorDatabaseWriterError: If the writer process failed.
+        """
+        self.add(seq, ids, None, [], metadatas)
+
     def poll(self) -> list[WriteAck]:
         """Return acknowledgements for batches written since the last call.
 
@@ -334,6 +353,9 @@ class VectorStoreWriterProcess:
         if event[0] == "added":
             _, seq, n_added, add_seconds = event
             return [WriteAck(seq=seq, n_added=n_added, add_seconds=add_seconds)]
+        if event[0] == "updated":
+            _, seq, n_updated, seconds = event
+            return [WriteAck(seq, n_updated, seconds, updated=True)]
         if event[0] == "error":
             raise VectorDatabaseWriterError(
                 f"Vector database write failed in the writer process:\n{event[1]}"

@@ -4,6 +4,8 @@ standard_concept:
     SELECT 
         c.concept_name AS expression,
         c.concept_id AS expression_concept_id,
+        c.vocabulary_id AS expression_vocabulary_id,
+        c.domain_id AS expression_domain_id,
         c.concept_id AS std_concept_id,
         c.concept_name AS std_concept_name,
         c.vocabulary_id AS std_vocabulary_id,
@@ -20,6 +22,8 @@ standard_concept_synonym:
     SELECT 
         c2.concept_synonym_name AS expression,
         c2.concept_id AS expression_concept_id,
+        c1.vocabulary_id AS expression_vocabulary_id,
+        c1.domain_id AS expression_domain_id,
         c1.concept_id AS std_concept_id, 
         c1.concept_name AS std_concept_name,
         c1.vocabulary_id AS std_vocabulary_id,
@@ -32,11 +36,15 @@ standard_concept_synonym:
         AND c1.invalid_reason IS NULL
 
 mapped_non_standard_concept:
-  description: gathers non-standard concepts mapped to standard vocabularies codes
+  description: >-
+    gathers non-standard concepts mapped to standard vocabularies codes, including
+    those whose name is the standard concept's name, so each keeps a row of its own
   sql: |
     SELECT
         c1.concept_name AS expression,
         cr.concept_id_1 AS expression_concept_id,
+        c1.vocabulary_id AS expression_vocabulary_id,
+        c1.domain_id AS expression_domain_id,
         c2.concept_id AS std_concept_id,
         c2.concept_name AS std_concept_name,
         c2.vocabulary_id AS std_vocabulary_id,
@@ -47,7 +55,6 @@ mapped_non_standard_concept:
     LEFT JOIN concept c2 ON cr.concept_id_2 = c2.concept_id
     WHERE cr.relationship_id = 'Maps to'
         AND cr.concept_id_1 != cr.concept_id_2
-        AND c1.concept_name != c2.concept_name
         AND c2.standard_concept = 'S'
         AND c2.vocabulary_id IN {standard_vocabulary_list}
         AND cr.invalid_reason IS NULL
@@ -59,6 +66,8 @@ mapped_non_standard_concept_synonym:
     SELECT
         cs.concept_synonym_name AS expression,
         cr.concept_id_1 AS expression_concept_id,
+        c1.vocabulary_id AS expression_vocabulary_id,
+        c1.domain_id AS expression_domain_id,
         c2.concept_id AS std_concept_id,
         c2.concept_name AS std_concept_name,
         c2.vocabulary_id AS std_vocabulary_id,
@@ -70,9 +79,51 @@ mapped_non_standard_concept_synonym:
     INNER JOIN concept_synonym cs ON c1.concept_id = cs.concept_id
     WHERE cr.relationship_id = 'Maps to'
         AND cr.concept_id_1 != cr.concept_id_2
-        AND c1.concept_name != c2.concept_name
         AND c2.standard_concept = 'S'
         AND c2.vocabulary_id IN {standard_vocabulary_list}
         AND cr.invalid_reason IS NULL
         AND c1.invalid_reason IS NULL
-      
+
+source_concept:
+  description: >-
+    gathers the valid concepts of the source vocabularies (those with a concept
+    that maps to the standard vocabularies) that map to none of them: codes
+    mapped only to other vocabularies, such as OMOP Extension, and codes with no
+    "Maps to" at all. They have no standard concept.
+  sql: |
+    SELECT
+        c1.concept_name AS expression,
+        c1.concept_id AS expression_concept_id,
+        c1.vocabulary_id AS expression_vocabulary_id,
+        c1.domain_id AS expression_domain_id,
+        NULL AS std_concept_id,
+        NULL AS std_concept_name,
+        NULL AS std_vocabulary_id,
+        NULL AS std_vocabulary_code,
+        NULL AS std_domain_id
+    FROM concept c1
+    WHERE c1.invalid_reason IS NULL
+        AND (c1.standard_concept IS NULL OR c1.standard_concept != 'S')
+        AND c1.vocabulary_id IN (
+            SELECT DISTINCT s.vocabulary_id
+            FROM concept_relationship sr
+            JOIN concept s ON sr.concept_id_1 = s.concept_id
+            JOIN concept t ON sr.concept_id_2 = t.concept_id
+            WHERE sr.relationship_id = 'Maps to'
+                AND sr.concept_id_1 != sr.concept_id_2
+                AND sr.invalid_reason IS NULL
+                AND s.invalid_reason IS NULL
+                AND t.standard_concept = 'S'
+                AND t.vocabulary_id IN {standard_vocabulary_list}
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM concept_relationship cr
+            JOIN concept c2 ON cr.concept_id_2 = c2.concept_id
+            WHERE cr.concept_id_1 = c1.concept_id
+                AND cr.relationship_id = 'Maps to'
+                AND cr.concept_id_1 != cr.concept_id_2
+                AND cr.invalid_reason IS NULL
+                AND c2.standard_concept = 'S'
+                AND c2.vocabulary_id IN {standard_vocabulary_list}
+        )
