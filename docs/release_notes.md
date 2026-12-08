@@ -81,7 +81,10 @@
   (`expression_vocabulary_id`, `expression_domain_id`). Searches of source
   vocabularies are filtered on them, so they return only codes of the vocabularies
   asked for, ranked by their own names, instead of keeping the few in-scope hits of an
-  unfiltered search. A name shared by several concepts is embedded once. Rows of codes
+  unfiltered search. A name shared by several concepts is embedded once. With the
+  default standard vocabularies on a full Athena download, the codes that map to none
+  of them add about 1.35 million rows (540,000 distinct names), most of them SPL and
+  NDC drug products, so the build takes longer. Rows of codes
   that map to no standard concept are left out of unfiltered searches, so the
   standard mapping pipeline is unchanged. After the datasets are built, `aatm init`
   reports any valid concept of a source vocabulary that the index would miss.
