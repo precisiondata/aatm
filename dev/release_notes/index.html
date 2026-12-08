@@ -1227,6 +1227,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2531,6 +2542,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2735,6 +2757,22 @@
   <a href="../getting-started/coding_text/#coding-to-classification-vocabularies">Coding to classification vocabularies</a>
   and the runnable <code>examples/icd10cm_coding.py</code>
   (<a href="https://github.com/precisiondata/aatm/issues/121">#121</a>).</li>
+<li><strong>Every code of a source vocabulary is in the search index</strong>
+  (<a href="https://github.com/precisiondata/aatm/issues/123">#123</a>). With <code>standard=False</code>,
+  semantic search could not reach 4,268 of the 98,403 valid ICD-10-CM codes: those
+  whose name is also a standard concept's name (A00 "Cholera"), those mapped only to
+  OMOP Extension concepts (Z85.828) and those with no "Maps to" (Y92.009). The index
+  now has a row for each, and records the vocabulary and domain of each name
+  (<code>expression_vocabulary_id</code>, <code>expression_domain_id</code>). Searches of source
+  vocabularies are filtered on them, so they return only codes of the vocabularies
+  asked for, ranked by their own names, instead of keeping the few in-scope hits of an
+  unfiltered search. A name shared by several concepts is embedded once. With the
+  default standard vocabularies on a full Athena download, the codes that map to none
+  of them add about 1.35 million rows (540,000 distinct names), most of them SPL and
+  NDC drug products, so the build takes longer. Rows of codes
+  that map to no standard concept are left out of unfiltered searches, so the
+  standard mapping pipeline is unchanged. After the datasets are built, <code>aatm init</code>
+  reports any valid concept of a source vocabulary that the index would miss.</li>
 <li><strong><code>aatm init --rate-limit</code>, <code>--no-rate-limit</code> and <code>--chunk-size</code></strong> tune how fast the
   vector database is built. With an API model such as <code>gemini-embedding-001</code>, the build
   was held to the model's default of 3000 texts per minute in requests of 100 texts,
@@ -2754,15 +2792,30 @@
 </ul>
 <h3 id="fixes">Fixes</h3>
 <ul>
-<li><strong>Code lookups in source vocabularies leave out deleted codes.</strong> With
+<li>
+<p><strong><code>aatm init</code> with a single standard vocabulary.</strong> The dataset queries listed the
+  vocabularies as a Python tuple, <code>('SNOMED',)</code>, which SQLite rejects.</p>
+</li>
+<li>
+<p><strong>Code lookups in source vocabularies leave out deleted codes.</strong> With
   <code>standard=False</code>, <code>code_lookup</code> returned invalid concepts, which the agent could then
   answer with. Standard lookups still return them, since a deprecated code can map to
-  a standard concept.</li>
+  a standard concept.</p>
+</li>
 <li><strong><code>aatm init</code> no longer runs out of memory building the vocabulary database.</strong> Each
   vocabulary file was read whole into memory before being written: on a full Athena
   download, <code>CONCEPT_RELATIONSHIP.csv</code> (2 GB) took about 17 GB and the process was
   killed. Files are now imported 500,000 rows at a time; the same download builds with
   a peak of 1.3 GB.</li>
+</ul>
+<h3 id="upgrading">Upgrading</h3>
+<ul>
+<li><strong>Bring the search index up to date</strong> to search source vocabularies such as
+  ICD-10-CM with every code: run <code>aatm init</code>, choose <em>Overwrite</em> for the datasets and
+  <em>Repair</em> for the vector database. The repair rewrites the metadata of the records the
+  index holds, without embedding them again, and embeds only the codes it lacked. An
+  index you keep as it is still works: source-vocabulary searches fall back to the
+  earlier behaviour.</li>
 </ul>
 <h2 id="040">0.4.0</h2>
 <p>0.4.0 takes the notes-to-OMOP pipeline from a few notes in memory to full datasets:
