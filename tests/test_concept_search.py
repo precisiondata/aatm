@@ -18,6 +18,7 @@ from aatm.concept_search.tools import Candidate, in_scope
 from aatm.data_models import SourceConcept
 from aatm.data_models.data_models import RetrievedExpressionMetadata, RetrieverResults
 from aatm.llm import LLMResponseError
+from aatm.retrievers import matches_filter
 from aatm.llm.usage import record_usage, track_usage
 from aatm.omop import AgenticCoder, OmopTableBuilder, TerminologyMapperCoder
 from aatm.omop.coding import retriever_filter
@@ -183,7 +184,11 @@ class FakeRetriever(BaseRetriever):
         return RetrieverResults(
             queries=queries,
             results=[
-                [expression(c) for c in self.by_query.get(q, self.default)]
+                [
+                    e
+                    for e in (expression(c) for c in self.by_query.get(q, self.default))
+                    if where is None or matches_filter(e.to_dict(), where)
+                ]
                 for q in queries
             ],
         )
@@ -354,7 +359,62 @@ def test_code_lookup_and_hierarchy_of_a_source_vocabulary(vocab_db):
 
 
 def test_semantic_search_of_a_source_vocabulary(vocab_db):
-    # An indexed ICD-10-CM name, then a standard concept without one.
+    # An index whose names have their own vocabulary: the search is filtered on it.
+    def icd_name(concept_id, text, std_concept_id=None):
+        update = {
+            "expression": text,
+            "expression_concept_id": concept_id,
+            "expression_vocabulary_id": "ICD10CM",
+            "expression_domain_id": "Condition",
+        }
+        if std_concept_id is None:  # A code that maps to no standard concept.
+            update |= {
+                "expression_origin": "source_concept",
+                "std_concept_id": None,
+                "std_concept_name": None,
+                "std_vocabulary_id": None,
+                "std_vocabulary_code": None,
+                "std_domain_id": None,
+            }
+        row = expression(std_concept_id or "201826").model_dump() | update
+        return RetrievedExpressionMetadata.model_validate(row)
+
+    rows = [
+        expression("201826"),
+        icd_name("45600002", "Type 2 diabetes mellitus with hyperglycemia", "201826"),
+        icd_name("45576876", "Type 2 diabetes mellitus"),
+    ]
+    wheres = []
+
+    def retrieve(queries, where=None, top_k=None):
+        wheres.append(where)
+        hits = [r for r in rows if where is None or matches_filter(r.to_dict(), where)]
+        return RetrieverResults(queries=queries, results=[hits])
+
+    retriever = FakeRetriever(default=())
+    retriever.retrieve = retrieve  # type: ignore[method-assign]
+    tools = ConceptSearchTools(retriever, vocab_db)
+    found = tools.semantic_search("t2dm", vocabularies=ICD, top_k=5, standard=False)
+    assert wheres == [{"expression_vocabulary_id": {"$in": ICD}}]
+    # Only the ICD-10-CM names, ranked by themselves.
+    assert [c.concept_code for c in found] == ["E11.65", "E11"]
+    assert found[1].matched == "Type 2 diabetes mellitus"
+
+    found = tools.semantic_search(
+        "t2dm", domain="Condition", vocabularies=ICD, standard=False
+    )
+    assert wheres[-1] == {
+        "$and": [
+            {"expression_vocabulary_id": {"$in": ICD}},
+            {"expression_domain_id": "Condition"},
+        ]
+    }
+
+
+def test_semantic_search_of_a_source_vocabulary_in_an_older_index(vocab_db):
+    # The index records no vocabulary of the names: nothing matches the filter, so
+    # it is searched unfiltered. An indexed ICD-10-CM name, then a standard concept
+    # without one.
     named = expression("201826").model_copy(
         update={
             "expression": "Type 2 diabetes mellitus with hyperglycemia",
@@ -365,7 +425,7 @@ def test_semantic_search_of_a_source_vocabulary(vocab_db):
     retriever = FakeRetriever(default=())
     retriever.retrieve = lambda queries, where=None, top_k=None: RetrieverResults(  # type: ignore[method-assign]
         queries=queries,
-        results=[[named, expression("3016723"), expression("201826")]],
+        results=[[] if where else [named, expression("3016723"), expression("201826")]],
     )
     tools = ConceptSearchTools(retriever, vocab_db)
     found = tools.semantic_search("t2dm", vocabularies=ICD, top_k=5, standard=False)

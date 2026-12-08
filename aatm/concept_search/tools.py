@@ -374,10 +374,14 @@ class ConceptSearchTools:
     ) -> list[Candidate]:
         """Semantic search for concepts of source vocabularies (``standard=False``).
 
-        The index's filters describe the standard concepts, not the source concepts
-        whose names were indexed: it is searched unfiltered, for more results.
-        Indexed names of in-scope concepts come first, then the in-scope concepts
-        that map to the standard concepts retrieved.
+        The index records each name's own vocabulary and domain
+        (``expression_vocabulary_id``, ``expression_domain_id``): the search is
+        filtered on them, so it returns in-scope concepts ranked by their own names.
+
+        An index built before they were recorded has no row that matches the filter.
+        It is then searched unfiltered, for more results: indexed names of in-scope
+        concepts come first, then the in-scope concepts that map to the standard
+        concepts retrieved.
         """
         _check_scope(vocabularies, standard=False)
         assert vocabularies and self.retriever is not None
@@ -385,8 +389,21 @@ class ConceptSearchTools:
             raise ValueError(
                 "semantic_search of source vocabularies needs the vocabulary database"
             )
-        expressions = self.retriever.retrieve([query], where=None, top_k=k * 5)
-        expressions = expressions.results[0]
+        expressions = self.retriever.retrieve(
+            [query], where=source_filter(domain, vocabularies), top_k=k * 2
+        ).results[0]
+        if expressions:
+            return self._named_candidates(expressions, domain, vocabularies)[:k]
+        return self._semantic_search_source_unfiltered(query, domain, vocabularies, k)
+
+    def _named_candidates(
+        self,
+        expressions: Sequence[Any],
+        domain: Optional[str],
+        vocabularies: Sequence[str],
+    ) -> list[Candidate]:
+        """The in-scope concepts whose names were retrieved, one each, in rank order."""
+        assert self.vocabulary is not None
         named = self.vocabulary.by_id(
             int(e.expression_concept_id) for e in expressions if e.expression_concept_id
         )
@@ -403,6 +420,23 @@ class ConceptSearchTools:
                 candidate = Candidate.from_concept(concept)
                 candidate.matched = e.expression
                 found.setdefault(candidate.concept_id, candidate)
+        return list(found.values())
+
+    def _semantic_search_source_unfiltered(
+        self,
+        query: str,
+        domain: Optional[str],
+        vocabularies: Sequence[str],
+        k: int,
+    ) -> list[Candidate]:
+        """`_semantic_search_source` on an index without ``expression_vocabulary_id``."""
+        assert self.vocabulary is not None and self.retriever is not None
+        expressions = self.retriever.retrieve([query], where=None, top_k=k * 5)
+        expressions = expressions.results[0]
+        found = {
+            c.concept_id: c
+            for c in self._named_candidates(expressions, domain, vocabularies)
+        }
         if len(found) < k:
             standard_ids = list(
                 dict.fromkeys(
@@ -527,6 +561,16 @@ class ConceptSearchTools:
             limit=(top_k or self.top_k) * 2,
             standard=standard,
         )
+
+
+def source_filter(domain: Optional[str], vocabularies: Sequence[str]) -> dict[str, Any]:
+    """The retriever filter on the vocabulary and domain of the indexed names themselves."""
+    condition: dict[str, Any] = {
+        "expression_vocabulary_id": {"$in": list(vocabularies)}
+    }
+    if domain is None:
+        return condition
+    return {"$and": [condition, {"expression_domain_id": domain}]}
 
 
 def _check_scope(vocabularies: Optional[Sequence[str]], standard: bool) -> None:
