@@ -72,6 +72,19 @@
   [Coding to classification vocabularies](getting-started/coding_text.md#coding-to-classification-vocabularies)
   and the runnable `examples/icd10cm_coding.py`
   ([#121](https://github.com/precisiondata/aatm/issues/121)).
+- **Every code of a source vocabulary is in the search index**
+  ([#123](https://github.com/precisiondata/aatm/issues/123)). With `standard=False`,
+  semantic search could not reach 4,268 of the 98,403 valid ICD-10-CM codes: those
+  whose name is also a standard concept's name (A00 "Cholera"), those mapped only to
+  OMOP Extension concepts (Z85.828) and those with no "Maps to" (Y92.009). The index
+  now has a row for each, and records the vocabulary and domain of each name
+  (`expression_vocabulary_id`, `expression_domain_id`). Searches of source
+  vocabularies are filtered on them, so they return only codes of the vocabularies
+  asked for, ranked by their own names, instead of keeping the few in-scope hits of an
+  unfiltered search. A name shared by several concepts is embedded once. Rows of codes
+  that map to no standard concept are left out of unfiltered searches, so the
+  standard mapping pipeline is unchanged. After the datasets are built, `aatm init`
+  reports any valid concept of a source vocabulary that the index would miss.
 - **`aatm init --rate-limit`, `--no-rate-limit` and `--chunk-size`** tune how fast the
   vector database is built. With an API model such as `gemini-embedding-001`, the build
   was held to the model's default of 3000 texts per minute in requests of 100 texts,
@@ -91,6 +104,9 @@
 
 ### Fixes
 
+- **`aatm init` with a single standard vocabulary.** The dataset queries listed the
+  vocabularies as a Python tuple, `('SNOMED',)`, which SQLite rejects.
+
 - **Code lookups in source vocabularies leave out deleted codes.** With
   `standard=False`, `code_lookup` returned invalid concepts, which the agent could then
   answer with. Standard lookups still return them, since a deprecated code can map to
@@ -100,6 +116,15 @@
   download, `CONCEPT_RELATIONSHIP.csv` (2 GB) took about 17 GB and the process was
   killed. Files are now imported 500,000 rows at a time; the same download builds with
   a peak of 1.3 GB.
+
+### Upgrading
+
+- **Bring the search index up to date** to search source vocabularies such as
+  ICD-10-CM with every code: run `aatm init`, choose *Overwrite* for the datasets and
+  *Repair* for the vector database. The repair rewrites the metadata of the records the
+  index holds, without embedding them again, and embeds only the codes it lacked. An
+  index you keep as it is still works: source-vocabulary searches fall back to the
+  earlier behaviour.
 
 ## 0.4.0
 
