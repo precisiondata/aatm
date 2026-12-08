@@ -4,6 +4,12 @@
 
 ### New
 
+- **Task instructions for the concept search agent**
+  ([#127](https://github.com/precisiondata/aatm/issues/127)). `AgenticCoder`,
+  `AgenticSelector` and `ConceptSearchAgent` take `instructions`, rules for every text
+  of a task such as ICD-10-CM coding guidelines. They are appended to the system prompt
+  under *Task instructions*, after the built-in text, for standard and source searches.
+  They are part of the coder's cache identity; without them, cache keys are unchanged.
 - **PostgreSQL with pgvector** as a vector database (`AATM_VECTOR_DB=pgvector`,
   [#111](https://github.com/precisiondata/aatm/issues/111)), with the
   `aatm[pgvector]` extra. Each embedding model gets a table, with an HNSW index on the
