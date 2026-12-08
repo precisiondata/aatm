@@ -218,9 +218,14 @@ standard=False)`, to use one coder for both. What changes:
 
 - **Scope.** Every tool returns valid concepts of the vocabularies, standard or not.
   Deleted and deprecated concepts are still left out.
-- **Semantic search** uses the index `aatm init` built, with no extra index: it returns
-  the ICD-10-CM names in the index, then the codes that map to the standard concepts
-  it finds.
+- **Semantic search** uses the index `aatm init` built, with no extra index. The index
+  holds a row for every valid code of the source vocabularies, including codes whose
+  name is a standard concept's name, codes mapped only to OMOP Extension concepts and
+  codes with no "Maps to", and records each name's own vocabulary. The search is
+  filtered on it, so it returns ICD-10-CM codes ranked by their own names. An index
+  built by an earlier release has neither: the search then returns the ICD-10-CM names it finds,
+  then the codes that map to the standard concepts it finds. `aatm init` and *Repair*
+  bring it up to date.
 - **Hierarchy** follows the vocabulary's own *Subsumes* and *Is a* relationships, so
   the agent can move from a category (`E11`) to its codes (`E11.65`).
 - **Specificity.** A code with children, such as an ICD-10-CM category, is sent back

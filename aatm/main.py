@@ -755,9 +755,13 @@ def init(
 
     # Lazy import
     console.print("Preparing mapping datasets...")
-    from aatm.local_database_utils import build_mapping_datasets
+    from aatm.local_database_utils import (
+        build_mapping_datasets,
+        report_dataset_coverage,
+    )
 
     build_mapping_datasets(selected_standard_vocabularies)
+    report_dataset_coverage()
 
     # Lazy import
     console.print("Preparing vector database builder...")

@@ -16,7 +16,7 @@ import shutil
 import sqlite3
 import time
 from pathlib import Path
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -304,6 +304,16 @@ def index_local_vocab_database(path: Path = Path(".aatm/omop.db")) -> list[str]:
     return created
 
 
+def sql_string_list(values: Sequence[str]) -> str:
+    """An SQL list of string literals, e.g. ``('SNOMED', 'LOINC')``.
+
+    Unlike a Python tuple's ``repr``, a single value has no trailing comma.
+    """
+    return (
+        "(" + ", ".join("'" + value.replace("'", "''") + "'" for value in values) + ")"
+    )
+
+
 def build_mapping_datasets(standard_vocabularies: list[str]) -> None:
     """Generate terminology-mapping datasets from SQL templates and a local database.
 
@@ -353,7 +363,7 @@ def build_mapping_datasets(standard_vocabularies: list[str]) -> None:
         ):
             sql_prompt = sql_commands[command_name]["sql"]
             sql_prompt_formatted = sql_prompt.format(
-                standard_vocabulary_list=tuple(standard_vocabularies)
+                standard_vocabulary_list=sql_string_list(standard_vocabularies)
             )
 
             sql_prompt_df = pd.read_sql(sql_prompt_formatted, con)
@@ -363,6 +373,106 @@ def build_mapping_datasets(standard_vocabularies: list[str]) -> None:
             )
     finally:
         con.close()
+
+
+SOURCE_DATASETS = (
+    "mapped_non_standard_concept",
+    "mapped_non_standard_concept_synonym",
+    "source_concept",
+)
+"""Datasets that index the names of source (non-standard) concepts."""
+
+
+@dataclass
+class VocabularyCoverage:
+    """How many valid concepts of a source vocabulary the datasets index.
+
+    Attributes:
+        vocabulary_id: The vocabulary, e.g. ``ICD10CM``.
+        n_valid: Valid non-standard concepts of the vocabulary in the database.
+        missing: Ids of those with no row in the datasets.
+    """
+
+    vocabulary_id: str
+    n_valid: int
+    missing: list[int]
+
+
+def dataset_coverage(
+    db_path: Path = Path(".aatm/omop.db"),
+    datasets_dir: Path = Path(".aatm/datasets"),
+) -> list[VocabularyCoverage]:
+    """Compare the source vocabularies' valid concepts with those the datasets index.
+
+    A source vocabulary is one with a name in the datasets of `SOURCE_DATASETS`.
+    The vector database holds a row for every dataset row once it is built, so a
+    concept missing here is missing from the index.
+
+    Returns:
+        One `VocabularyCoverage` per source vocabulary, by vocabulary id. Empty if
+        the database or the datasets are missing, or the datasets were built
+        before they recorded the vocabulary of each name.
+    """
+    paths = [datasets_dir / f"{name}.csv" for name in SOURCE_DATASETS]
+    paths = [path for path in paths if path.exists()]
+    if not db_path.exists() or not paths:
+        return []
+
+    indexed: dict[str, set[int]] = {}
+    for path in paths:
+        columns = pd.read_csv(path, nrows=0).columns
+        if "expression_vocabulary_id" not in columns:
+            return []
+        rows = pd.read_csv(
+            path,
+            usecols=["expression_concept_id", "expression_vocabulary_id"],
+            dtype=str,
+        ).dropna()
+        for vocabulary_id, ids in rows.groupby("expression_vocabulary_id"):
+            indexed.setdefault(str(vocabulary_id), set()).update(
+                int(i) for i in ids["expression_concept_id"]
+            )
+
+    coverage = []
+    with sqlite3.connect(db_path) as con:
+        for vocabulary_id in sorted(indexed):
+            valid = [
+                int(concept_id)
+                for (concept_id,) in con.execute(
+                    "SELECT concept_id FROM concept WHERE vocabulary_id = ? "
+                    "AND (invalid_reason IS NULL OR invalid_reason = '') "
+                    "AND (standard_concept IS NULL OR standard_concept != 'S')",
+                    (vocabulary_id,),
+                )
+            ]
+            missing = [i for i in valid if i not in indexed[vocabulary_id]]
+            coverage.append(VocabularyCoverage(vocabulary_id, len(valid), missing))
+    return coverage
+
+
+def report_dataset_coverage(
+    db_path: Path = Path(".aatm/omop.db"),
+    datasets_dir: Path = Path(".aatm/datasets"),
+) -> list[VocabularyCoverage]:
+    """Print the source vocabularies whose valid concepts the datasets miss.
+
+    See `dataset_coverage`.
+    """
+    coverage = dataset_coverage(db_path, datasets_dir)
+    incomplete = [c for c in coverage if c.missing]
+    if coverage and not incomplete:
+        console.print(
+            f"Every valid concept of the {len(coverage)} source vocabularies is indexed."
+        )
+    for c in incomplete:
+        examples = ", ".join(str(i) for i in c.missing[:5])
+        console.print(
+            f"[yellow]{len(c.missing)} of {c.n_valid} valid {c.vocabulary_id} "
+            f"concepts are not indexed[/yellow] (e.g. concept_id {examples}).",
+            highlight=False,
+            soft_wrap=True,
+        )
+    return coverage
 
 
 def collect_calibration_texts(
@@ -435,6 +545,58 @@ def _token_lengths(embedding_function: Any) -> Callable[[list[str]], list[int]]:
     return lengths
 
 
+def encode_unique(encode: Callable[[list[str]], Any], texts: Sequence[str]) -> Any:
+    """Embed each distinct text once and return one embedding per text, in order.
+
+    The same name is indexed once per concept that has it (``Cholera`` for SNOMED
+    and for ICD-10-CM, say); it needs only one embedding.
+    """
+    unique = list(dict.fromkeys(texts))
+    if len(unique) == len(texts):
+        return encode(list(texts))
+    embeddings = np.asarray(ensure_cpu_embeddings(encode(unique)), dtype=np.float32)
+    position = {text: i for i, text in enumerate(unique)}
+    return embeddings[[position[text] for text in texts]]
+
+
+METADATA_VERSION_KEY = "aatm_metadata_version"
+"""Key of the index metadata that records the version of its records' metadata."""
+
+METADATA_VERSION = "2"
+"""Version of the records' metadata a build writes.
+
+Version 2 records each name's own vocabulary and domain
+(``expression_vocabulary_id``, ``expression_domain_id``) and indexes every valid
+concept of the source vocabularies. Indexes without the key predate it. A string,
+as Pinecone's index tags are.
+"""
+
+
+def needs_metadata_upgrade(index_metadata: Mapping[str, Any]) -> bool:
+    """Whether an existing index's records have an earlier version of the metadata.
+
+    Repairing such an index rewrites the metadata of the records it holds, keeping
+    their embeddings, before recording `METADATA_VERSION` on it.
+    """
+    return str(index_metadata.get(METADATA_VERSION_KEY)) != METADATA_VERSION
+
+
+def record_index_metadata(
+    connection: VectorDbConnection, name: str, metadata: Mapping[str, Any]
+) -> None:
+    """Replace the metadata recorded on an existing index or collection."""
+    if isinstance(connection, PgVectorConnection):
+        connection.open_store(name).set_index_metadata(metadata)
+    elif isinstance(connection, PineconeConnection):
+        client = connection.client()
+        tags = {key: str(value) for key, value in metadata.items()}
+        call_with_retries(lambda _: client.configure_index(name, tags=tags))
+    else:
+        collection = connection.client().get_collection(name)
+        collection.modify(metadata=dict(metadata))
+        release_chromadb_clients()
+
+
 PREFETCH_CHUNKS = 2
 """How many prepared chunks may wait for the GPU while it encodes."""
 
@@ -471,6 +633,9 @@ class PreparedChunk:
         documents: Expression text for each of ``ids``.
         metadatas: Metadata for each of ``ids``.
         prepared_at: `time.perf_counter` value when preparation started.
+        update_ids: IDs already in the database whose metadata is to be
+            rewritten, with ``update_existing``. Empty otherwise.
+        update_metadatas: Metadata for each of ``update_ids``.
     """
 
     expression_origin: str
@@ -482,6 +647,8 @@ class PreparedChunk:
     documents: list[str]
     metadatas: list[dict[str, Any]]
     prepared_at: float
+    update_ids: list[str] = field(default_factory=list)
+    update_metadatas: list[dict[str, Any]] = field(default_factory=list)
 
 
 def prepare_chunks(
@@ -489,6 +656,7 @@ def prepare_chunks(
     chunk_size: int,
     existing_ids: Callable[[list[str]], set[str]],
     profiler: TimingProfiler,
+    update_existing: bool = False,
 ) -> Iterator[PreparedChunk]:
     """Read datasets and yield chunks of rows that still need embeddings.
 
@@ -499,6 +667,8 @@ def prepare_chunks(
         chunk_size: Rows per chunk.
         existing_ids: Returns which of the given IDs are already stored.
         profiler: Profiler for per-stage timings.
+        update_existing: Also return the rows already stored, as
+            ``update_ids``, so their metadata can be brought up to date.
 
     Yields:
         One `PreparedChunk` per ``chunk_size`` rows, including chunks whose rows
@@ -511,10 +681,16 @@ def prepare_chunks(
         expression_origin = dataset_path.stem
 
         with profiler.time_block("read_csv"):
-            df = pd.read_csv(dataset_path, low_memory=False)
+            df = pd.read_csv(dataset_path, dtype=str, low_memory=False)
 
         with profiler.time_block("drop_duplicates_dropna"):
-            df = df.drop_duplicates().dropna()
+            # A source concept that maps to no standard concept has no std_ fields.
+            df = df.drop_duplicates().dropna(
+                subset=["expression", "expression_concept_id"]
+            )
+            # Rows with the same name in one chunk share one embedding.
+            df = df.sort_values("expression", kind="stable")
+            df = df.astype(object).where(df.notna(), None)
 
         for row_start in range(0, len(df), chunk_size):
             prepared_at = time.perf_counter()
@@ -554,6 +730,12 @@ def prepare_chunks(
                 documents=[metadata.expression for _, metadata in new],  # type: ignore[misc]
                 metadatas=[metadata.to_dict() for _, metadata in new],
                 prepared_at=prepared_at,
+                update_ids=list(found) if update_existing else [],
+                update_metadatas=(
+                    [by_id[identifier].to_dict() for identifier in found]
+                    if update_existing
+                    else []
+                ),
             )
 
         del df
@@ -567,12 +749,18 @@ class _BuildTracker:
     profiler: TimingProfiler
     summary_every_n_chunks: int
     pending: dict[int, PreparedChunk] = field(default_factory=dict)
+    pending_updates: set[int] = field(default_factory=set)
     tasks: dict[str, TaskID] = field(default_factory=dict)
     processed_chunks: int = 0
     added_documents: int = 0
+    updated_documents: int = 0
 
     def handle_acks(self, acks: list[WriteAck]) -> None:
         for ack in acks:
+            if ack.updated:
+                self.pending_updates.remove(ack.seq)
+                self.updated_documents += ack.n_added
+                continue
             chunk = self.pending.pop(ack.seq)
             self.profiler.add("chromadb_add (writer process)", ack.add_seconds)
             self.finish(chunk, n_new=ack.n_added)
@@ -922,6 +1110,20 @@ def build_local_vector_database(
         collection_metadata = {COLLECTION_DTYPE_KEY: build_dtype}
         console.print(f"Embedding precision: {build_dtype}")
 
+    upgrade = existing_metadata is not None and needs_metadata_upgrade(
+        existing_metadata
+    )
+    if upgrade:
+        console.print(
+            "This vector database was built before AATM recorded the vocabulary of "
+            "each name: the metadata of its records is brought up to date, without "
+            "embedding them again."
+        )
+    collection_metadata = {
+        **(collection_metadata or {}),
+        METADATA_VERSION_KEY: METADATA_VERSION,
+    }
+
     with profiler.time_block("embedding_function_init"):
         embedding_function = spec.embedding_function_cls(
             model=spec.model_id,
@@ -1013,6 +1215,7 @@ def build_local_vector_database(
                 chunk_size=chunk_size,
                 existing_ids=writer.existing_ids,
                 profiler=profiler,
+                update_existing=upgrade,
             ),
             maxsize=PREFETCH_CHUNKS,
             name="aatm-chunk-preparer",
@@ -1060,6 +1263,11 @@ def build_local_vector_database(
         for chunk in chunks:
             tracker.handle_acks(writer.poll())
 
+            if chunk.update_ids:
+                seq += 1
+                tracker.pending_updates.add(seq)
+                writer.update_metadata(seq, chunk.update_ids, chunk.update_metadatas)
+
             if not chunk.ids:
                 tracker.finish(chunk, n_new=0)
                 continue
@@ -1076,11 +1284,12 @@ def build_local_vector_database(
 
             with profiler.time_block("embedding_function_call"):
                 if is_local:
-                    embeddings = encode_with_oom_backoff(
-                        embedding_function, chunk.documents
+                    embeddings = encode_unique(
+                        partial(encode_with_oom_backoff, embedding_function),
+                        chunk.documents,
                     )
                 else:
-                    embeddings = embedding_function(chunk.documents)
+                    embeddings = encode_unique(embedding_function, chunk.documents)
 
             with profiler.time_block("ensure_cpu_embeddings"):
                 embeddings_array = np.asarray(
@@ -1110,6 +1319,13 @@ def build_local_vector_database(
         f"Added {tracker.added_documents} embeddings in {tracker.processed_chunks} "
         "chunks."
     )
+    if upgrade:
+        console.print(f"Updated the metadata of {tracker.updated_documents} records.")
+        # Recorded last: an interrupted upgrade is completed by the next repair.
+        assert existing_metadata is not None
+        record_index_metadata(
+            connection, collection_name, {**existing_metadata, **collection_metadata}
+        )
 
     with profiler.time_block("final_delete_objects"):
         del embedding_function

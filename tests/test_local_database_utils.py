@@ -221,6 +221,84 @@ def test_repair_only_embeds_missing_rows(fake_project, monkeypatch):
     assert len(stored_ids(fake_project)) == 290
 
 
+def make_it_an_old_index(db_path):
+    """Strip what this version records, as in an index built before it."""
+    import chromadb
+
+    collection = chromadb.PersistentClient(path=str(db_path)).get_collection(
+        "expressions"
+    )
+    try:
+        # ChromaDB cannot remove a key; an earlier version stands for none.
+        collection.modify(
+            metadata={**(collection.metadata or {}), ldu.METADATA_VERSION_KEY: "1"}
+        )
+        stored = collection.get(include=["metadatas"])
+        collection.update(
+            ids=stored["ids"],
+            metadatas=[
+                {**m, "expression_vocabulary_id": None} for m in stored["metadatas"]
+            ],
+        )
+    finally:
+        del collection
+        ldu.release_chromadb_clients()
+
+
+def stored_collection(db_path):
+    import chromadb
+
+    collection = chromadb.PersistentClient(path=str(db_path)).get_collection(
+        "expressions"
+    )
+    try:
+        return collection.metadata, collection.get(include=["metadatas"])
+    finally:
+        del collection
+        ldu.release_chromadb_clients()
+
+
+def test_a_new_database_records_the_metadata_version(fake_project):
+    ldu.build_local_vector_database("fake-model", chunk_size=100)
+
+    index_metadata, _ = stored_collection(fake_project)
+    assert index_metadata[ldu.METADATA_VERSION_KEY] == ldu.METADATA_VERSION
+
+
+def test_repair_brings_an_older_database_up_to_date(fake_project, monkeypatch):
+    import pandas as pd
+
+    datasets = fake_project.parent.parent / "datasets"
+    for path in datasets.glob("*.csv"):
+        df = pd.read_csv(path)
+        df["expression_vocabulary_id"] = "SNOMED"
+        df["expression_domain_id"] = "Condition"
+        df.to_csv(path, index=False)
+    ldu.build_local_vector_database("fake-model", chunk_size=100)
+    make_it_an_old_index(fake_project)
+    _, stored = stored_collection(fake_project)
+    assert not any("expression_vocabulary_id" in m for m in stored["metadatas"])
+    write_dataset(datasets / "source_concept.csv", n_rows=5, start=1000)
+    FakeEmbeddingFunction.calls = []
+    answer_prompt(monkeypatch, "Repair")
+
+    ldu.build_local_vector_database("fake-model", chunk_size=100)
+
+    # Only the new rows are embedded; the stored ones get their metadata.
+    assert sum(len(call) for call in FakeEmbeddingFunction.calls) == 5
+    index_metadata, stored = stored_collection(fake_project)
+    assert len(stored["ids"]) == 285
+    old = [m for m in stored["metadatas"] if int(m["expression_concept_id"]) < 2000]
+    assert len(old) == 280
+    assert all(m["expression_vocabulary_id"] == "SNOMED" for m in old)
+    assert index_metadata[ldu.METADATA_VERSION_KEY] == ldu.METADATA_VERSION
+
+    # Once up to date, a repair updates nothing.
+    FakeEmbeddingFunction.calls = []
+    ldu.build_local_vector_database("fake-model", chunk_size=100)
+    assert FakeEmbeddingFunction.calls == []
+
+
 @pytest.fixture
 def rate_limited(fake_project, monkeypatch):
     """Give the fake model a registry rate limit and record the limits applied."""
@@ -597,3 +675,152 @@ def test_upload_needs_a_local_database(fake_project, tmp_path):
         ldu.upload_vector_database_to_cloud(
             "fake-model", cloud_connection=fake_cloud(tmp_path / "c")
         )
+
+
+def test_encode_unique_embeds_each_text_once():
+    calls = []
+
+    def encode(texts):
+        calls.append(texts)
+        return [np.full(2, float(len(t)), dtype=np.float32) for t in texts]
+
+    embeddings = ldu.encode_unique(encode, ["Cholera", "Fever", "Cholera"])
+
+    assert calls == [["Cholera", "Fever"]]
+    assert np.asarray(embeddings)[:, 0].tolist() == [7.0, 5.0, 7.0]
+
+
+def test_sql_string_list():
+    assert ldu.sql_string_list(["SNOMED"]) == "('SNOMED')"
+    assert ldu.sql_string_list(["SNOMED", "O'Brien"]) == "('SNOMED', 'O''Brien')"
+
+
+# concept_id, name, domain, vocabulary, standard, code, invalid_reason
+VOCAB_CONCEPTS = [
+    ("198677", "Cholera", "Condition", "SNOMED", "S", "63650001", None),
+    ("900001", "History of event", "Observation", "OMOP Extension", "S", "OMOP1", None),
+    ("1000", "Cholera", "Condition", "ICD10CM", None, "A00", None),
+    (
+        "1001",
+        "Personal history of other malignant neoplasm of skin",
+        "Observation",
+        "ICD10CM",
+        None,
+        "Z85.828",
+        None,
+    ),
+    (
+        "1002",
+        "Unspecified place in unspecified non-institutional residence",
+        "Observation",
+        "ICD10CM",
+        None,
+        "Y92.009",
+        None,
+    ),
+    ("1003", "Old code", "Condition", "ICD10CM", None, "X00", "D"),
+    ("1004", "Cholera", "Condition", "ICD10", None, "A00", None),
+]
+# concept_id_1, concept_id_2, relationship_id
+VOCAB_RELATIONSHIPS = [
+    ("1000", "198677", "Maps to"),
+    ("1001", "900001", "Maps to"),
+    ("1004", "198677", "Maps to"),
+    ("1003", "198677", "Maps to"),
+]
+
+
+@pytest.fixture
+def vocabulary_project(tmp_path, monkeypatch):
+    import sqlite3
+
+    import pandas as pd
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".aatm").mkdir()
+    with sqlite3.connect(tmp_path / ".aatm/omop.db") as con:
+        pd.DataFrame(
+            VOCAB_CONCEPTS,
+            columns=[
+                "concept_id",
+                "concept_name",
+                "domain_id",
+                "vocabulary_id",
+                "standard_concept",
+                "concept_code",
+                "invalid_reason",
+            ],
+        ).to_sql("concept", con, index=False)
+        pd.DataFrame(
+            [(a, b, r, None) for a, b, r in VOCAB_RELATIONSHIPS],
+            columns=[
+                "concept_id_1",
+                "concept_id_2",
+                "relationship_id",
+                "invalid_reason",
+            ],
+        ).to_sql("concept_relationship", con, index=False)
+        pd.DataFrame(
+            [("198677", "Cholera (disorder)")],
+            columns=["concept_id", "concept_synonym_name"],
+        ).to_sql("concept_synonym", con, index=False)
+    return tmp_path
+
+
+def read_dataset(project, name):
+    import pandas as pd
+
+    return pd.read_csv(project / f".aatm/datasets/{name}.csv", dtype=str)
+
+
+def test_every_valid_source_concept_gets_a_row_of_its_own(vocabulary_project):
+    ldu.build_mapping_datasets(["SNOMED"])
+
+    mapped = read_dataset(vocabulary_project, "mapped_non_standard_concept")
+    # A00 keeps a row though its name is the SNOMED concept's name.
+    assert sorted(mapped["expression_concept_id"]) == ["1000", "1004"]
+    assert set(mapped["expression_vocabulary_id"]) == {"ICD10CM", "ICD10"}
+
+    source = read_dataset(vocabulary_project, "source_concept")
+    # Mapped only to OMOP Extension, or not at all; not the invalid code.
+    assert sorted(source["expression_concept_id"]) == ["1001", "1002"]
+    assert set(source["expression_vocabulary_id"]) == {"ICD10CM"}
+    assert source["std_concept_id"].isna().all()
+
+    standard = read_dataset(vocabulary_project, "standard_concept")
+    assert standard["expression_vocabulary_id"].tolist() == ["SNOMED"]
+
+    coverage = ldu.dataset_coverage()
+    assert [(c.vocabulary_id, c.n_valid, c.missing) for c in coverage] == [
+        ("ICD10", 1, []),
+        ("ICD10CM", 3, []),
+    ]
+
+
+def test_coverage_reports_missing_concepts(vocabulary_project):
+    ldu.build_mapping_datasets(["SNOMED"])
+    (vocabulary_project / ".aatm/datasets/source_concept.csv").unlink()
+
+    coverage = {c.vocabulary_id: c for c in ldu.report_dataset_coverage()}
+
+    assert sorted(coverage["ICD10CM"].missing) == [1001, 1002]
+
+
+def test_prepare_chunks_keeps_source_concepts_without_a_standard_concept(
+    vocabulary_project,
+):
+    ldu.build_mapping_datasets(["SNOMED"])
+    dataset = vocabulary_project / ".aatm/datasets/source_concept.csv"
+
+    (chunk,) = ldu.prepare_chunks(
+        [dataset],
+        chunk_size=10,
+        existing_ids=lambda ids: set(),
+        profiler=ldu.TimingProfiler(enabled=False),
+    )
+
+    assert len(chunk.ids) == 2
+    for metadata in chunk.metadatas:
+        assert metadata["expression_origin"] == "source_concept"
+        assert metadata["expression_vocabulary_id"] == "ICD10CM"
+        assert not any(key.startswith("std_") for key in metadata)

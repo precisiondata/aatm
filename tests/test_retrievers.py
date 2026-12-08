@@ -428,3 +428,33 @@ def test_max_query_results_must_be_positive(client):
 
     with pytest.raises(ValueError, match="max_query_results"):
         ChromaVectorStore(client.get_collection(COLLECTION), max_query_results=0)
+
+
+def test_unfiltered_queries_leave_out_names_without_a_standard_concept(client):
+    # An ICD-10-CM code that maps to no standard concept, nearest to the query.
+    client.get_collection(COLLECTION).add(
+        ids=["source"],
+        embeddings=[text_vector("query 0")],
+        metadatas=[
+            {
+                "expression": "History of event",
+                "expression_concept_id": "45600003",
+                "expression_origin": "source_concept",
+                "expression_vocabulary_id": "ICD10CM",
+                "expression_domain_id": "Observation",
+            }
+        ],
+        documents=["History of event"],
+    )
+    retriever = make_retriever(client)
+
+    unfiltered = retriever.retrieve(["query 0"])
+    assert all(r.std_concept_id for r in unfiltered.results[0])
+
+    filtered = retriever.retrieve(
+        ["query 0"],
+        where={"expression_vocabulary_id": {"$in": ["ICD10CM"]}},
+        filter_strategy="native",
+    )
+    ((found,),) = filtered.results
+    assert (found.expression_concept_id, found.std_concept_id) == ("45600003", None)

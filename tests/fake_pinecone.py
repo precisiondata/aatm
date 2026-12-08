@@ -159,8 +159,8 @@ class FakeIndex:
         wanted = set(ids)
         return {
             "vectors": {
-                identifier: {"id": identifier}
-                for identifier, _, _ in self._rows()
+                identifier: {"id": identifier, "values": values.tolist()}
+                for identifier, values, _ in self._rows()
                 if identifier in wanted
             }
         }
@@ -242,6 +242,17 @@ class FakePineconeClient:
             metric=metric,
             tags=json.loads(tags) or None,
             host=f"{name}.fake.pinecone.io",
+        )
+
+    def configure_index(self, name: str, tags: dict[str, str] | None = None) -> None:
+        if not self.has_index(name):
+            raise FakePineconeError(f"No index {name!r}")
+        if tags and not all(isinstance(value, str) for value in tags.values()):
+            raise FakePineconeError("Tag values must be strings")
+        ((stored,),) = self._db.run("SELECT tags FROM indexes WHERE name = ?", (name,))
+        merged = {**json.loads(stored), **(tags or {})}
+        self._db.run(
+            "UPDATE indexes SET tags = ? WHERE name = ?", (json.dumps(merged), name)
         )
 
     def delete_index(self, name: str) -> None:

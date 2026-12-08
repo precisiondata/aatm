@@ -941,6 +941,44 @@ class PgVectorStore(VectorStore):
                     f"FROM aatm_staging ON CONFLICT (id) {conflict}"
                 )
 
+    def update_metadata(
+        self, ids: Sequence[str], metadatas: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Copy the new metadata into a staging table, then update from it."""
+        from psycopg.types.json import Jsonb
+
+        if not ids:
+            return
+        conn = self._conn()
+        with conn.transaction():
+            conn.execute(
+                "CREATE TEMP TABLE IF NOT EXISTS aatm_metadata_staging "
+                "(id text, metadata jsonb) ON COMMIT DELETE ROWS"
+            )
+            with conn.cursor() as cur:
+                with cur.copy(
+                    "COPY aatm_metadata_staging (id, metadata) FROM STDIN (FORMAT BINARY)"
+                ) as copy:
+                    copy.set_types(["text", "jsonb"])
+                    for identifier, metadata in zip(ids, metadatas):
+                        copy.write_row(
+                            (str(identifier), Jsonb(to_pg_metadata(metadata or {})))
+                        )
+                cur.execute(
+                    f"UPDATE {self.table} AS t SET metadata = s.metadata "
+                    "FROM aatm_metadata_staging AS s WHERE t.id = s.id"
+                )
+
+    def set_index_metadata(self, metadata: Mapping[str, Any]) -> None:
+        """Replace the metadata recorded on the index itself."""
+        from psycopg.types.json import Jsonb
+
+        self._conn().execute(
+            f"UPDATE {_ident(INDEX_METADATA_TABLE)} SET metadata = %s WHERE name = %s",
+            (Jsonb(to_pg_metadata(dict(metadata))), self.name),
+        )
+        self._conn().commit()
+
     def count(self) -> int:
         row = self._conn().execute(f"SELECT count(*) FROM {self.table}").fetchone()
         return int(row[0])

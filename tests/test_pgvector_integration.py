@@ -437,6 +437,31 @@ def test_repair_only_embeds_missing_rows(pg_project, fake_project, monkeypatch):
     assert table_store(pg_project).count() == 290
 
 
+def test_repair_brings_an_older_table_up_to_date(pg_project, fake_project, monkeypatch):
+    import pandas as pd
+
+    ldu.build_local_vector_database("fake-model", chunk_size=100, vector_db="pgvector")
+    store = table_store(pg_project)
+    store.set_index_metadata({ldu.METADATA_VERSION_KEY: "1"})
+    path = fake_project.parent.parent / "datasets/standard_concept.csv"
+    df = pd.read_csv(path)
+    df["expression_vocabulary_id"] = "SNOMED"
+    df.to_csv(path, index=False)
+    FakeEmbeddingFunction.calls = []
+    answer_prompt(monkeypatch, "Repair")
+
+    ldu.build_local_vector_database("fake-model", chunk_size=100, vector_db="pgvector")
+
+    assert embedded_texts() == 0
+    store = table_store(pg_project)
+    assert store.count() == 280
+    assert store.index_metadata()[ldu.METADATA_VERSION_KEY] == ldu.METADATA_VERSION
+    hits = store.query(
+        [[0.0] * 4], top_k=300, where={"expression_vocabulary_id": "SNOMED"}
+    )[0]
+    assert len(hits) == 250  # the rows of standard_concept.csv
+
+
 def test_overwrite_recreates_the_table(pg_project, monkeypatch):
     ldu.build_local_vector_database("fake-model", chunk_size=100, vector_db="pgvector")
     FakeEmbeddingFunction.calls = []
