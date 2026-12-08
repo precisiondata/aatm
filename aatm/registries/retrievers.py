@@ -29,6 +29,7 @@ from ..embedding_functions import (
     Qwen3EmbeddingFunction,
     Qwen3EmbeddingModels,
 )
+from ..logs import get_logger
 from ..precision import COLLECTION_DTYPE_KEY, dtype_for_queries
 from ..retrievers import (
     ChromaDBRetriever,
@@ -43,6 +44,8 @@ from ..vector_db import (
     VectorDbConnection,
     resolve_vector_db_mode,
 )
+
+logger = get_logger(__name__)
 
 
 @dataclass(slots=True, frozen=True)
@@ -314,13 +317,11 @@ def load_retriever(
     connection, collection_name = spec.chroma_location(vector_db, local_path)
     client = connection.client()
 
-    # Encode queries in the precision the database was built with.
+    # Encode queries like the database was built.
     model_kwargs: dict[str, Any] = {}
     if getattr(spec.embedding_function_cls, "is_local", False):
         metadata = client.get_collection(collection_name).metadata or {}
-        dtype = dtype_for_queries(metadata.get(COLLECTION_DTYPE_KEY), get_device())
-        if dtype is not None:
-            model_kwargs["dtype"] = dtype
+        model_kwargs = _query_model_kwargs(spec, metadata, collection_name)
 
     retriever = ChromaDBRetriever(
         client=client,
@@ -335,13 +336,34 @@ def load_retriever(
 
 
 def _query_model_kwargs(
-    spec: ChromaRetrieverModelSpec, index_metadata: dict[str, Any]
+    spec: ChromaRetrieverModelSpec, index_metadata: dict[str, Any], name: str
 ) -> dict[str, Any]:
-    """Embedding function arguments to encode queries like the index was built."""
-    if not getattr(spec.embedding_function_cls, "is_local", False):
+    """Embedding function arguments to encode queries like the index was built.
+
+    Queries get the precision and the prompts the index records. An index built
+    with other prompts than the model's current ones is still searched with its
+    own (an index built without prompts, with none), and a warning recommends
+    rebuilding it.
+    """
+    cls = spec.embedding_function_cls
+    if not getattr(cls, "is_local", False):
         return {}
+    kwargs: dict[str, Any] = {}
     dtype = dtype_for_queries(index_metadata.get(COLLECTION_DTYPE_KEY), get_device())
-    return {} if dtype is None else {"dtype": dtype}
+    if dtype is not None:
+        kwargs["dtype"] = dtype
+    if not hasattr(cls, "prompts_of_index"):
+        return kwargs
+    prompts = cls.prompts_of_index(index_metadata)  # type: ignore[attr-defined]
+    kwargs["prompts"] = prompts
+    if prompts != cls.default_prompts:  # type: ignore[attr-defined]
+        logger.warning(
+            f"The vector database {name} was built with older embedding prompts "
+            f"(documents: {prompts.document!r}, queries: {prompts.query!r}); "
+            "searches of it are less accurate. Rebuild it with 'aatm init' and "
+            "choose 'Overwrite'."
+        )
+    return kwargs
 
 
 def _load_pinecone_retriever(
@@ -353,7 +375,7 @@ def _load_pinecone_retriever(
     connection, index_name = spec.pinecone_location()
     client = connection.client()
     store = PineconeVectorStore.open(client, index_name)
-    model_kwargs = _query_model_kwargs(spec, store.index_metadata())
+    model_kwargs = _query_model_kwargs(spec, store.index_metadata(), index_name)
     return PineconeRetriever(
         store=store,
         embedding_function=spec.embedding_function_cls(
@@ -370,7 +392,7 @@ def _load_pgvector_retriever(
     """Open a model's PostgreSQL table (checked to be built) and return a retriever."""
     connection, table_name = spec.pgvector_location()
     store = connection.open_store(table_name)
-    model_kwargs = _query_model_kwargs(spec, store.index_metadata())
+    model_kwargs = _query_model_kwargs(spec, store.index_metadata(), table_name)
     return PgVectorRetriever(
         store=store,
         embedding_function=spec.embedding_function_cls(

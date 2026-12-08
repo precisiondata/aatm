@@ -35,6 +35,7 @@ from fake_pinecone import FakePineconeConnection, fake_pinecone
 from test_local_database_utils import (  # noqa: F401 - fixtures
     FakeEmbeddingFunction,
     FakeLocalModel,
+    FakePromptedModel,
     answer_prompt,
     fake_local_project,
     fake_project,
@@ -513,6 +514,48 @@ def test_queries_are_encoded_in_the_indexs_precision(pinecone_env, monkeypatch):
     registry.load_retriever("fake-local")
 
     assert FakeLocalModel.loaded_dtypes == ["bfloat16"]
+
+
+def test_queries_are_encoded_with_the_indexs_prompts(pinecone_env, monkeypatch):
+    from aatm.embedding_functions import Prompts, prompt_metadata
+
+    FakePromptedModel.loaded_prompts = []
+    register(monkeypatch, "fake-local", FakePromptedModel)
+    built_index(
+        pinecone_env,
+        "aatm-expressions-fake-local",
+        tags={
+            "aatm_embedding_dtype": "float32",
+            **prompt_metadata(Prompts("document", "query")),
+        },
+    )
+
+    registry.load_retriever("fake-local")
+
+    assert FakePromptedModel.loaded_prompts == [Prompts("document", "query")]
+
+
+def test_index_built_without_prompts_is_searched_without_them(
+    pinecone_env, monkeypatch, caplog
+):
+    import logging
+
+    from aatm.embedding_functions import Prompts
+
+    FakePromptedModel.loaded_prompts = []
+    register(monkeypatch, "fake-local", FakePromptedModel)
+    built_index(
+        pinecone_env,
+        "aatm-expressions-fake-local",
+        tags={"aatm_embedding_dtype": "float32"},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        registry.load_retriever("fake-local")
+
+    # Its documents were embedded without a prompt, so queries are too.
+    assert FakePromptedModel.loaded_prompts == [Prompts(None, None)]
+    assert "older embedding prompts" in caplog.text
 
 
 # --- Building the index ----------------------------------------------------------

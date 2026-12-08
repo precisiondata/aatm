@@ -1,6 +1,7 @@
 """Tests for `aatm.retrievers`: the Python filter and the filter strategies."""
 
 import hashlib
+import logging
 
 import chromadb
 import numpy as np
@@ -8,9 +9,16 @@ import pytest
 from chromadb import EmbeddingFunction
 
 from aatm.omop.coding import retriever_filter
+from aatm.vector_stores import ChromaVectorStore
+from aatm.embedding_functions import (
+    LocalSentenceTransformerEmbeddingFunction,
+    Prompts,
+    prompt_metadata,
+)
 from aatm.retrievers import (
     ChromaDBRetriever,
     UnsupportedFilterError,
+    check_query_prompts,
     is_supported_filter,
     matches_filter,
 )
@@ -458,3 +466,92 @@ def test_unfiltered_queries_leave_out_names_without_a_standard_concept(client):
     )
     ((found,),) = filtered.results
     assert (found.expression_concept_id, found.std_concept_id) == ("45600003", None)
+
+
+# --- Query prompts --------------------------------------------------------------
+
+
+class PromptedHashEmbeddingFunction(HashEmbeddingFunction):
+    """Hash embeddings that record whether texts were embedded as queries."""
+
+    default_prompts = Prompts(document="document", query="query")
+    legacy_prompts = Prompts(document=None, query=None)
+    prompts_of_index = classmethod(
+        LocalSentenceTransformerEmbeddingFunction.prompts_of_index.__func__  # type: ignore[attr-defined]
+    )
+
+    def __init__(self, prompts=None) -> None:
+        self.prompts = prompts or self.default_prompts
+        self.queries: list[str] = []
+        self.documents: list[str] = []
+
+    def __call__(self, input):
+        self.documents.extend(input)
+        return super().__call__(input)
+
+    def embed_query(self, input):
+        self.queries.extend(input)
+        return super().__call__(input)
+
+
+def prompted_client(tmp_path, metadata):
+    client = chromadb.PersistentClient(str(tmp_path / "prompted"))
+    collection = client.create_collection(
+        COLLECTION, embedding_function=None, metadata=metadata
+    )
+    collection.add(
+        ids=["0"],
+        embeddings=[text_vector("expression 0")],
+        metadatas=[record_metadata(0, "Condition")],
+        documents=["expression 0"],
+    )
+    return client
+
+
+def test_chromadb_retriever_embeds_queries_as_queries(tmp_path):
+    metadata = prompt_metadata(PromptedHashEmbeddingFunction.default_prompts)
+    function = PromptedHashEmbeddingFunction()
+    retriever = ChromaDBRetriever(
+        client=prompted_client(tmp_path, metadata),
+        collection_name=COLLECTION,
+        embedding_function=function,
+    )
+
+    retriever.retrieve(["hypertension"])
+
+    assert function.queries == ["hypertension"]
+    assert function.documents == []
+
+
+def test_matching_query_prompt_is_not_reported(tmp_path, caplog):
+    metadata = prompt_metadata(Prompts(document="document", query="query"))
+    collection = prompted_client(tmp_path, metadata).get_collection(COLLECTION)
+
+    with caplog.at_level(logging.WARNING):
+        assert check_query_prompts(
+            PromptedHashEmbeddingFunction(), ChromaVectorStore(collection)
+        )
+    assert "prompt" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        # Built before AATM recorded prompts: queries were embedded without one.
+        {"aatm_embedding_dtype": "float32"},
+        prompt_metadata(Prompts(document=None, query=None)),
+    ],
+)
+def test_query_prompt_mismatch_is_reported(tmp_path, caplog, metadata):
+    collection = prompted_client(tmp_path, metadata).get_collection(COLLECTION)
+
+    with caplog.at_level(logging.WARNING):
+        assert not check_query_prompts(
+            PromptedHashEmbeddingFunction(), ChromaVectorStore(collection)
+        )
+    assert "expects queries embedded with the prompt None" in caplog.text
+
+
+def test_functions_without_prompts_are_not_checked(tmp_path):
+    collection = prompted_client(tmp_path, None).get_collection(COLLECTION)
+    assert check_query_prompts(HashEmbeddingFunction(), ChromaVectorStore(collection))
