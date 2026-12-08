@@ -5,6 +5,10 @@ from chromadb import EmbeddingFunction
 import pytest
 
 from aatm import local_database_utils as ldu
+from aatm.embedding_functions import (
+    LocalSentenceTransformerEmbeddingFunction,
+    Prompts,
+)
 from aatm.precision import EmbeddingPrecisionError
 
 
@@ -511,6 +515,100 @@ def test_repair_of_untracked_database_fails(fake_local_project, monkeypatch):
 
     with pytest.raises(EmbeddingPrecisionError, match="before AATM recorded"):
         build_local()
+
+
+class FakePromptedModel(FakeLocalModel):
+    """Local-model stand-in with document and query prompts, like EmbeddingGemma."""
+
+    default_prompts = Prompts(document="document", query="query")
+    legacy_prompts = Prompts(document=None, query=None)
+    prompts_of_index = classmethod(
+        LocalSentenceTransformerEmbeddingFunction.prompts_of_index.__func__  # type: ignore[attr-defined]
+    )
+    loaded_prompts: list[Prompts] = []
+
+    def __init__(self, model, dtype="float32", prompts=None, *args, **kwargs):
+        super().__init__(model, dtype)
+        FakePromptedModel.loaded_prompts.append(prompts)
+
+
+@pytest.fixture
+def fake_prompted_project(fake_local_project, monkeypatch):
+    from aatm.registries import retrievers
+
+    FakePromptedModel.loaded_prompts = []
+    spec = retrievers.ChromaRetrieverModelSpec(
+        name="fake-local",
+        model_id="fake-local",
+        embedding_function_cls=FakePromptedModel,  # type: ignore[arg-type]
+    )
+    monkeypatch.setitem(
+        retrievers.CHROMADB_RETRIEVER_MODEL_REGISTRY, "fake-local", spec
+    )
+    return fake_local_project
+
+
+def collection_metadata(db_path):
+    import chromadb
+
+    collection = chromadb.PersistentClient(path=str(db_path)).get_collection(
+        "expressions"
+    )
+    try:
+        return dict(collection.metadata or {})
+    finally:
+        del collection
+        ldu.release_chromadb_clients()
+
+
+def test_new_database_records_the_prompts_it_is_built_with(fake_prompted_project):
+    build_local()
+
+    assert FakePromptedModel.loaded_prompts == [Prompts("document", "query")]
+    metadata = collection_metadata(fake_prompted_project)
+    assert metadata["aatm_document_prompt"] == "document"
+    assert metadata["aatm_query_prompt"] == "query"
+
+
+def test_repair_keeps_the_prompts_of_a_database_built_without_them(
+    fake_prompted_project, monkeypatch, capsys
+):
+    import chromadb
+
+    # Built before AATM recorded prompts: the documents were embedded without one.
+    client = chromadb.PersistentClient(path=str(fake_prompted_project))
+    client.create_collection(
+        "expressions",
+        embedding_function=None,
+        metadata={
+            "aatm_embedding_dtype": "float32",
+            ldu.METADATA_VERSION_KEY: ldu.METADATA_VERSION,
+        },
+    )
+    del client
+    ldu.release_chromadb_clients()
+    answer_prompt(monkeypatch, "Repair")
+
+    build_local()
+
+    # Rows added to it are embedded like the rows it holds.
+    assert FakePromptedModel.loaded_prompts == [Prompts(None, None)]
+    metadata = collection_metadata(fake_prompted_project)
+    assert metadata["aatm_document_prompt"] == "none"
+    assert metadata["aatm_query_prompt"] == "none"
+    assert "Choose 'Overwrite'" in capsys.readouterr().out
+
+
+def test_overwrite_rebuilds_with_the_current_prompts(
+    fake_prompted_project, monkeypatch
+):
+    build_local()
+    answer_prompt(monkeypatch, "Overwrite")
+    FakePromptedModel.loaded_prompts = []
+
+    build_local()
+
+    assert FakePromptedModel.loaded_prompts == [Prompts("document", "query")]
 
 
 def test_embedding_dtype_is_rejected_for_api_models(fake_project):
