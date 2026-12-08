@@ -327,6 +327,35 @@ def test_agentic_coder_identity(tmp_path, vocab_db):  # noqa: F811
     assert CachedCoder(agentic(vocab_db, max_tool_calls=3), path).coder_hash != base
 
 
+def test_agentic_coder_instructions_change_the_identity(tmp_path, vocab_db):  # noqa: F811
+    path = tmp_path / "cache.db"
+    base = agentic(vocab_db).cache_identity()
+    assert "instructions" not in base["agent"]
+    # Empty instructions are no instructions: existing caches keep their keys.
+    assert agentic(vocab_db, instructions=" ").cache_identity() == base
+
+    rules = agentic(vocab_db, instructions="Use Z codes for history.")
+    other = agentic(vocab_db, instructions="Use the 7th character.")
+    hashes = {
+        CachedCoder(c, path).coder_hash for c in (agentic(vocab_db), rules, other)
+    }
+    assert len(hashes) == 3
+
+
+def test_agentic_selector_instructions_change_the_identity(vocab_db):  # noqa: F811
+    from aatm.concept_search import AgenticSelector
+    from aatm.omop.cache import describe_component
+
+    def described(instructions=None):
+        selector = AgenticSelector(
+            ScriptedLLM([]), vocabulary=vocab_db, instructions=instructions
+        )
+        return describe_component(selector, _depth=1)
+
+    assert "instructions" not in described()
+    assert described("a") != described("b") != described()
+
+
 def test_agentic_coder_errors_are_not_cached(tmp_path, vocab_db):  # noqa: F811
     cache = CodingCache(tmp_path / "cache.db")
     coder = CachedCoder(agentic(vocab_db), cache)

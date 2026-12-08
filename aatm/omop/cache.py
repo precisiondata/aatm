@@ -544,7 +544,8 @@ def describe_component(obj: Any, _depth: int = 0) -> Any:
     The class, the settings that change its results (models, index, filters, top k,
     generation settings) and its nested components (retriever, selector, agent...).
     A nested component with a ``cache_identity()`` method is described by it.
-    The concept search agent's prompts are included as a fingerprint.
+    The concept search agent's prompts, and its task instructions if any, are
+    included as fingerprints.
     """
     plain = _plain(obj)
     if plain is not _UNSET:
@@ -591,6 +592,12 @@ def describe_component(obj: Any, _depth: int = 0) -> Any:
     # The selector's agent may not exist yet: its retriever is bound later.
     if isinstance(obj, (ConceptSearchAgent, AgenticSelector)):
         described["prompts"] = agent_prompt_fingerprint()
+        instructions = getattr(obj, "instructions", None)
+        if instructions:
+            # Only when set, so caches of agents without instructions keep their keys.
+            described["instructions"] = hashlib.sha256(
+                instructions.encode()
+            ).hexdigest()[:16]
     return described
 
 
