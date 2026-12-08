@@ -16,6 +16,7 @@ Every test works in tables with a random prefix and drops them afterwards.
 import contextlib
 import logging
 import os
+import re
 import uuid
 
 import dotenv
@@ -575,7 +576,8 @@ def test_vector_db_check_lists_tables(pg_project, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "Connected" in result.output
-    assert "pgvector 0." in result.output
+    # Any release: the pgvector/pgvector image moved from 0.8 to 1.0.
+    assert re.search(r"pgvector \d+\.\d+", result.output)
     table = pg_project.table_name("fake-model")
     assert f"fake-model: table '{table}' (built, about 280 rows)" in result.output
 
