@@ -267,6 +267,10 @@ class ConceptSearchAgent:
             (reasoning models such as GPT-5 reject it); the trace makes runs
             comparable either way.
         top_k: Results per search.
+        instructions: Rules for every text of a task, e.g. coding guidelines,
+            appended to the system prompt under ``Task instructions:``. The
+            built-in text comes first and is kept as it is, so the rules for tools
+            and for finishing still apply.
     """
 
     def __init__(
@@ -276,6 +280,7 @@ class ConceptSearchAgent:
         max_tool_calls: int = 8,
         settings: Optional[LLMSettings | dict[str, Any]] = None,
         top_k: int = 10,
+        instructions: Optional[str] = None,
     ):
         if max_tool_calls < 0:
             raise ValueError("max_tool_calls must be >= 0")
@@ -285,6 +290,23 @@ class ConceptSearchAgent:
         self.tools = tools
         self.max_tool_calls = max_tool_calls
         self.top_k = top_k
+        self.instructions = (instructions or "").strip() or None
+
+    def system_prompt(
+        self,
+        domain: Optional[str] = None,
+        vocabularies: Optional[Sequence[str]] = None,
+        standard: bool = True,
+    ) -> str:
+        """The system prompt of a search, with the task instructions if any."""
+        system = (SYSTEM_PROMPT if standard else SOURCE_SYSTEM_PROMPT).format(
+            scope=_scope_text(domain, vocabularies),
+            actions="\n".join(ACTION_HELP[a] for a in self.tools.actions),
+        )
+        if self.instructions:
+            # Appended after formatting: the instructions may contain braces.
+            system += f"\nTask instructions:\n{self.instructions}\n"
+        return system
 
     async def search(
         self,
@@ -386,10 +408,7 @@ class ConceptSearchAgent:
             )
         history.append(f"[{label}]\n{observe(first)}")
 
-        system = (SYSTEM_PROMPT if standard else SOURCE_SYSTEM_PROMPT).format(
-            scope=_scope_text(domain, vocabularies),
-            actions="\n".join(ACTION_HELP[a] for a in self.tools.actions),
-        )
+        system = self.system_prompt(domain, vocabularies, standard)
         calls_left = self.max_tool_calls
         retries_left = 2  # invalid finishes or unavailable actions
         headers: set[int] = set()  # codes rejected once for having children

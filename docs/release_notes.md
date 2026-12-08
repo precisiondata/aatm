@@ -4,6 +4,19 @@
 
 ### New
 
+- **Task instructions for the concept search agent**
+  ([#127](https://github.com/precisiondata/aatm/issues/127)). `AgenticCoder`,
+  `AgenticSelector` and `ConceptSearchAgent` take `instructions`, rules for every text
+  of a task such as ICD-10-CM coding guidelines. They are appended to the system prompt
+  under *Task instructions*, after the built-in text, for standard and source searches.
+  They are part of the coder's cache identity; without them, cache keys are unchanged.
+- **Any change to the concept search agent starts a new cache.** The cache identity of
+  `AgenticCoder` and `AgenticSelector` now holds a hash of the agent's code (prompts,
+  tool descriptions, messages and search rules) instead of the standard system prompt
+  alone. Edits to the ICD-10-CM (`standard=False`) prompt, the user prompt or the
+  feedback on rejected answers no longer reuse results of the old text. Comments and
+  docstrings are left out of the hash. Existing cached agent results are not reused
+  after this upgrade.
 - **PostgreSQL with pgvector** as a vector database (`AATM_VECTOR_DB=pgvector`,
   [#111](https://github.com/precisiondata/aatm/issues/111)), with the
   `aatm[pgvector]` extra. Each embedding model gets a table, with an HNSW index on the

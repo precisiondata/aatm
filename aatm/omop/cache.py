@@ -35,7 +35,8 @@ cached run gives the same results as an uncached one:
 - Other coders are keyed on the text, the domain and the vocabularies.
 
 Every key also holds the **coder's identity**: its class, models, settings, index,
-prompts and the aatm version. Changing any of these (or upgrading aatm) makes the
+prompts and the aatm version. For the concept search agent, the prompts are a hash
+of the agent's code, so any change to its prompts, messages or search rules counts. Changing any of these (or upgrading aatm) makes the
 earlier entries unreachable; they are evicted first when the cache is full, or
 removed with `CodingCache.clear`. Results that ended in an error are not stored.
 
@@ -54,7 +55,11 @@ the file itself is somewhat larger. SQLite reuses the space of deleted entries, 
 `CodingCache.clear` shrinks the file.
 """
 
+import ast
+import functools
 import hashlib
+import importlib
+import inspect
 import json
 import sqlite3
 import time
@@ -544,7 +549,9 @@ def describe_component(obj: Any, _depth: int = 0) -> Any:
     The class, the settings that change its results (models, index, filters, top k,
     generation settings) and its nested components (retriever, selector, agent...).
     A nested component with a ``cache_identity()`` method is described by it.
-    The concept search agent's prompts are included as a fingerprint.
+    The concept search agent's code (prompts, messages and search rules, see
+    `agent_code_fingerprint`), and its task instructions if any, are included as
+    fingerprints.
     """
     plain = _plain(obj)
     if plain is not _UNSET:
@@ -590,7 +597,13 @@ def describe_component(obj: Any, _depth: int = 0) -> Any:
 
     # The selector's agent may not exist yet: its retriever is bound later.
     if isinstance(obj, (ConceptSearchAgent, AgenticSelector)):
-        described["prompts"] = agent_prompt_fingerprint()
+        described["code"] = agent_code_fingerprint()
+        instructions = getattr(obj, "instructions", None)
+        if instructions:
+            # Only when set, so caches of agents without instructions keep their keys.
+            described["instructions"] = hashlib.sha256(
+                instructions.encode()
+            ).hexdigest()[:16]
     return described
 
 
@@ -688,12 +701,49 @@ def _without_content(identity: Any) -> Any:
     return identity
 
 
-def agent_prompt_fingerprint() -> str:
-    """A hash of the concept search agent's prompts and tool descriptions."""
-    from aatm.concept_search import agent
+# The modules whose code decides what the concept search agent sends and accepts:
+# system prompts (standard and source), tool descriptions, the step schema, the user
+# prompt, the feedback on rejected answers, the formatting of tool results and the
+# rules of each search.
+_AGENT_MODULES = (
+    "aatm.concept_search.agent",
+    "aatm.concept_search.tools",
+    "aatm.concept_search.selector",
+)
 
-    text = _canonical([agent.SYSTEM_PROMPT, agent.ACTION_HELP])
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+@functools.cache
+def agent_code_fingerprint() -> str:
+    """A hash of the code of the concept search agent and its tools.
+
+    Any change to a prompt, message, schema or search rule changes it, wherever the
+    text is. Comments, docstrings and formatting are left out, so editing them keeps
+    the cache.
+    """
+    parts = []
+    for name in _AGENT_MODULES:
+        source = inspect.getsource(importlib.import_module(name))
+        parts.append(ast.unparse(_without_docstrings(ast.parse(source))))
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def _without_docstrings(tree: ast.Module) -> ast.Module:
+    """The tree without docstrings: statements that are only a string."""
+
+    def is_docstring(statement: ast.stmt) -> bool:
+        return (
+            isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Constant)
+            and isinstance(statement.value.value, str)
+        )
+
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            statements = getattr(node, field, None)
+            if isinstance(statements, list) and statements:
+                kept = [s for s in statements if not is_docstring(s)]
+                setattr(node, field, kept or [ast.Pass()])
+    return tree
 
 
 _UNSET = object()

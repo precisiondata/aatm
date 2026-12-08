@@ -318,13 +318,111 @@ def test_agentic_coder_identity(tmp_path, vocab_db):  # noqa: F811
     assert agent["llm"]["model_id"] == "fake/scripted"
     assert agent["max_tool_calls"] == 8
     assert agent["tools"]["vocabulary"]["path"].endswith(".db")
-    assert len(agent["prompts"]) == 16
+    assert len(agent["code"]) == 16
 
     path = tmp_path / "cache.db"
     base = CachedCoder(agentic(vocab_db), path).coder_hash
     # Concurrency does not change results; the tool budget does.
     assert CachedCoder(agentic(vocab_db, max_concurrency=2), path).coder_hash == base
     assert CachedCoder(agentic(vocab_db, max_tool_calls=3), path).coder_hash != base
+
+
+@pytest.fixture
+def edited_agent(monkeypatch):
+    """Fingerprints the agent's code with `old` replaced by `new` in agent.py."""
+    import inspect
+
+    import aatm.omop.cache as cache_module
+
+    getsource = inspect.getsource
+
+    def fingerprint(old, new):
+        def edited(module):
+            source = getsource(module)
+            if module.__name__ == "aatm.concept_search.agent":
+                assert source.count(old) == 1, old
+                source = source.replace(old, new)
+            return source
+
+        cache_module.agent_code_fingerprint.cache_clear()
+        monkeypatch.setattr(cache_module.inspect, "getsource", edited)
+        try:
+            return cache_module.agent_code_fingerprint()
+        finally:
+            monkeypatch.setattr(cache_module.inspect, "getsource", getsource)
+            cache_module.agent_code_fingerprint.cache_clear()
+
+    return fingerprint
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        # Text only the source (ICD-10-CM) prompt has.
+        ("such \\\nas ICD-10-CM.", "such \\\nas ICD-10-CM or ICD-10."),
+        ("which is usually the billable one", "the billable one"),
+        # The standard prompt, a rejection message and the user prompt.
+        ("expand abbreviations", "spell out abbreviations"),
+        ("has more specific codes", "has children"),
+        ("Choose the next action.", "Pick the next action."),
+    ],
+)
+def test_any_change_to_the_agent_prompts_changes_the_fingerprint(
+    edited_agent, old, new
+):
+    from aatm.omop.cache import agent_code_fingerprint
+
+    assert edited_agent(old, old) == agent_code_fingerprint()
+    assert edited_agent(old, new) != agent_code_fingerprint()
+
+
+def test_comments_and_docstrings_keep_the_fingerprint(edited_agent):
+    from aatm.omop.cache import agent_code_fingerprint
+
+    base = agent_code_fingerprint()
+    assert (
+        edited_agent(
+            '"""Score stored for each confidence level. See the module docstring."""',
+            '"""Score stored for each confidence level."""',
+        )
+        == base
+    )
+    assert (
+        edited_agent(
+            "# Step 0: the candidates of a plain retrieval",
+            "# First: the candidates of a plain retrieval",
+        )
+        == base
+    )
+
+
+def test_agentic_coder_instructions_change_the_identity(tmp_path, vocab_db):  # noqa: F811
+    path = tmp_path / "cache.db"
+    base = agentic(vocab_db).cache_identity()
+    assert "instructions" not in base["agent"]
+    # Empty instructions are no instructions: existing caches keep their keys.
+    assert agentic(vocab_db, instructions=" ").cache_identity() == base
+
+    rules = agentic(vocab_db, instructions="Use Z codes for history.")
+    other = agentic(vocab_db, instructions="Use the 7th character.")
+    hashes = {
+        CachedCoder(c, path).coder_hash for c in (agentic(vocab_db), rules, other)
+    }
+    assert len(hashes) == 3
+
+
+def test_agentic_selector_instructions_change_the_identity(vocab_db):  # noqa: F811
+    from aatm.concept_search import AgenticSelector
+    from aatm.omop.cache import describe_component
+
+    def described(instructions=None):
+        selector = AgenticSelector(
+            ScriptedLLM([]), vocabulary=vocab_db, instructions=instructions
+        )
+        return describe_component(selector, _depth=1)
+
+    assert "instructions" not in described()
+    assert described("a") != described("b") != described()
 
 
 def test_agentic_coder_errors_are_not_cached(tmp_path, vocab_db):  # noqa: F811

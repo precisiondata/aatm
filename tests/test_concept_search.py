@@ -509,6 +509,50 @@ def test_standard_prompt_is_unchanged_by_the_source_prompt():
     assert "How to search:" in SOURCE_SYSTEM_PROMPT
 
 
+RULES = "Add the 7th character {A, D, S} to injury codes."
+
+
+@pytest.mark.parametrize("standard", [True, False])
+def test_task_instructions_follow_the_built_in_prompt(vocab_db, standard):
+    agent, llm = make_agent(
+        [step("finish", concept_id=None, confidence="low")],
+        vocab_db,
+        instructions=f"  {RULES}\n",
+    )
+    plain, _ = make_agent([], vocab_db)
+    asyncio.run(
+        agent.search(
+            CodingContext(text="fracture"), vocabularies=ICD, standard=standard
+        )
+    )
+    built_in = plain.system_prompt(vocabularies=ICD, standard=standard)
+    assert llm.systems[0] == f"{built_in}\nTask instructions:\n{RULES}\n"
+
+
+def test_without_instructions_the_prompt_is_unchanged(vocab_db):
+    from aatm.concept_search.agent import ACTION_HELP, SYSTEM_PROMPT, _scope_text
+
+    for instructions in (None, "", "  \n"):
+        agent, _ = make_agent([], vocab_db, instructions=instructions)
+        assert agent.instructions is None
+        assert agent.system_prompt() == SYSTEM_PROMPT.format(
+            scope=_scope_text(None, None),
+            actions="\n".join(ACTION_HELP[a] for a in agent.tools.actions),
+        )
+
+
+def test_coder_and_selector_pass_instructions_to_the_agent(vocab_db):
+    coder = AgenticCoder(
+        ScriptedLLM([]),
+        retriever=FakeRetriever(),
+        vocabulary=vocab_db,
+        instructions=RULES,
+    )
+    selector = AgenticSelector(ScriptedLLM([]), vocabulary=vocab_db, instructions=RULES)
+    assert coder.agent.instructions == RULES
+    assert selector.agent is not None and selector.agent.instructions == RULES
+
+
 # --- agent --------------------------------------------------------------------------
 
 

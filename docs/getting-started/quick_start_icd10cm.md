@@ -140,6 +140,20 @@ this gives:
 To write a definition of your own, see
 [Writing entity definitions](entity_definitions.md).
 
+Coding rules that apply to every text, such as the 7th character of injury codes or Z
+codes for history, can go to the agent as `instructions`. They are added to its system
+prompt under *Task instructions*, after the built-in text:
+
+```python
+coder = AgenticCoder(
+    "openai/gpt-5-mini",
+    standard=False,
+    instructions=Path("coding_rules.md").read_text(),
+)
+```
+
+Coders with different instructions keep separate cached results.
+
 ## 4. The OMOP concept behind each code
 
 To load the same diagnoses into an OMOP CDM, you need the standard concept each code
