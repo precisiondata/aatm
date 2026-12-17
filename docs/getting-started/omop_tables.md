@@ -166,6 +166,7 @@ in `tables.issues_dataframe()`, with the row, the column, a reason and a detail.
 | `invalid_value` | A value does not fit its column, e.g. text that is not a number | Check the extracted text |
 | `truncated` | A text was longer than its column (50 characters for `*_source_value`) | Usually nothing |
 | `multiple_children` | A mention had two children of the same kind, e.g. two dates; the first was used | Check the note |
+| `no_parent_row` | A child's row links to its parent's row (`parent.row_id`), but the parent mention has no row; the column was left empty | Check that the parent entity has an `omop` block |
 | `single_date` | The note gave only an end date, earlier than the fallback start date (often the note date); the end date was used for both, as the CDM allows | Usually nothing |
 
 ---
@@ -372,6 +373,7 @@ Each column has one source:
 | `{from: attribute.<key>}` | The label the model chose for an attribute | `"4"` |
 | `{from: child.<key>}` | The text of the mention's child with that key | `"05/12/2025"` |
 | `{from: context.<name>}` | A field of the `ClinicalNote` | `person_id` |
+| `{from: parent.row_id}` | On a child entity: the id of the row built from its parent mention (see [Rows from child mentions](#rows-from-child-mentions)) | `65537` |
 | `{value: <constant>}` | A fixed value | `32858` |
 | `{concept: "<VOCABULARY>:<code>"}` | The concept id of a code | `"LOINC:29463-7"` |
 
@@ -399,8 +401,9 @@ else the note date:
 | `map: {...}` | `from:` | Code the text with the terminology mapper (see [below](#coding-text-with-the-terminology-mapper)) |
 
 The table's id column (`measurement_id`, `observation_id`) is generated, numbered from
-`id_start` (default 1). Only top-level entities can have an `omop` block; a child's text
-is used from its parent with `from: child.<key>`.
+`id_start` (default 1). A child's text is used from its parent with
+`from: child.<key>`; a child can also have an `omop` block of its own (see
+[Rows from child mentions](#rows-from-child-mentions)).
 
 ### Fixed codes, standard concepts and domains
 
@@ -459,6 +462,109 @@ The YAML says **what** to code; your code chooses **how**, with `coder=`: a conf
 `TerminologyMapper`, the concept search agent (`AgenticCoder`), or a coder of your own.
 How to choose between them, review their choices, and keep their results across runs
 is in [Coding extracted text](coding_text.md).
+
+---
+
+## Rows from child mentions
+
+Some details are rows of their own in the CDM, linked to the row they describe: the
+side of a cancer is an `observation` of its `condition_occurrence`, a tumour marker a
+`measurement` of it. Extract them as children of the main mention, and give the child
+an `omop` block too. Each child mention then becomes a row of its own table, built
+next to its parent's row, and `{from: parent.row_id}` gives the id of the parent's row.
+In CDM 5.4, `observation` and `measurement` store it in their event columns:
+
+| Table | Id of the linked row | Which field that id is |
+|---|---|---|
+| `observation` | `observation_event_id` | `obs_event_field_concept_id` |
+| `measurement` | `measurement_event_id` | `meas_event_field_concept_id` |
+
+The field is a concept of the CDM vocabulary named after the parent's primary key:
+
+| Parent table | Field concept (CDM 5.x) |
+|---|---|
+| `condition_occurrence` | `1147127` *condition_occurrence.condition_occurrence_id* |
+| `drug_exposure` | `1147094` *drug_exposure.drug_exposure_id* |
+| `device_exposure` | `1147115` *device_exposure.device_exposure_id* |
+| `measurement` | `1147138` *measurement.measurement_id* |
+| `observation` | `1147165` *observation.observation_id* |
+
+The laterality of a cancer diagnosis:
+
+```yaml
+- name: Cancer diagnosis
+  key: cancer_diagnosis
+  definition: A diagnosis of cancer, e.g. "breast carcinoma".
+  omop:
+    table: condition_occurrence
+    fields:
+      person_id: {from: context.person_id}
+      condition_concept_id: {from: text, map: {}}
+      condition_start_date: {from: context.note_date}
+      condition_type_concept_id: {value: 32858}               # NLP
+      condition_source_value: {from: text}
+
+- name: Cancer laterality
+  key: cancer_laterality
+  definition: The side of the body of a cancer, e.g. "left breast" or "bilateral".
+  has_parent: true
+  parent_key: cancer_diagnosis
+  attributes:
+    - key: laterality
+      description: The side of the cancer.
+      required: true
+      labels:
+        - {value: left, description: Left side.}
+        - {value: right, description: Right side.}
+        - {value: bilateral, description: Both sides.}
+  omop:
+    table: observation
+    fields:
+      person_id: {from: context.person_id}
+      observation_concept_id: {concept: "SNOMED:182353008"}   # Side
+      observation_date: {from: context.note_date}
+      observation_type_concept_id: {value: 32858}             # NLP
+      value_as_concept_id:
+        from: attribute.laterality
+        concepts:
+          left: "SNOMED:7771000"
+          right: "SNOMED:24028007"
+          bilateral: "SNOMED:51440002"
+      value_source_value: {from: text}
+      observation_event_id: {from: parent.row_id}
+      obs_event_field_concept_id: {value: 1147127}            # condition_occurrence.condition_occurrence_id
+```
+
+"Breast carcinoma on the left" gives a `condition_occurrence` row and an `observation`
+row whose `observation_event_id` is that row's `condition_occurrence_id`:
+
+| condition_occurrence_id | condition_source_value |
+|---|---|
+| 1 | Breast carcinoma |
+
+| observation_id | observation_concept_id | value_as_concept_id | observation_event_id | obs_event_field_concept_id |
+|---|---|---|---|---|
+| 1 | 4112563 *Side* | 4300877 *Left* | 1 | 1147127 |
+
+When a note has two cancers, each side points at its own diagnosis.
+
+- **One row per child mention and parent.** A child mention with two parents, e.g. one
+  side for two tumours, gets a row under each, linked to each parent's row.
+- **Row ids.** Parents' rows are built before their children's, so the link is the
+  id the parent's row actually gets, with `row_ids="sequential"` or `"note"`. With
+  note row ids, top-level mentions keep their numbers (`n` = 1 for the first) and
+  child mentions are numbered after them, so adding a child's `omop` block changes no
+  existing id.
+- **Checked when loaded.** `parent.row_id` needs a child entity whose parent has an
+  `omop` block. A link in `observation_event_id` or `measurement_event_id` needs its
+  field column, and a field concept of another table, or the CDM 6.0 concept of the
+  right one (`1147663` for `condition_occurrence`), fails. Other field concepts are
+  checked by name in the vocabulary when the builder is created.
+- **Provenance.** A child's row points at the child's own words (`_entity_id`,
+  `_text`, `_start`, `_end`). Its issues and coded texts carry its own row id, and a
+  coded child text is given its parent's text as context.
+- The parent can still read the child with `from: child.<key>`, e.g. to put a
+  pre-coordinated concept in the condition row as well.
 
 ---
 
@@ -849,6 +955,9 @@ notes in chunks, write Parquet files as they go, and resume where they stopped. 
 | `Concepts not found in the vocabulary: ['LOINC:29463-8']` | A typo in a code, or that vocabulary was not downloaded from Athena | Check the code on Athena and that its vocabulary was included in `aatm init` |
 | `... is not a standard concept. Add 'maps_to: true' to use the standard concept it maps to` | A `*_concept_id` column got a non-standard code | Add `maps_to: true`, or use the standard concept's code |
 | `Table 'measurement' has no column 'value_as_numbr'` | A typo in a column name | Use the column names of the [CDM table](https://ohdsi.github.io/CommonDataModel/cdm55.html) |
+| `'from: parent.row_id' needs a row for the parent, but 'cancer_diagnosis' has no 'omop' block` | A child links to its parent's row, but the parent makes none | Add an `omop` block to the parent, or drop the link |
+| `'observation_event_id' links to the parent's condition_occurrence row, so 'obs_event_field_concept_id' must say which field it is` | The field column of the link is missing | Add the value the message gives, e.g. `{value: 1147127}` |
+| `1147663 is the CDM 6.0 concept of condition_occurrence.condition_occurrence_id` | A field concept of CDM 6.0 | Use the CDM 5.x concept the message gives |
 | `'weight_val' is not a child entity of 'body_weight'` | `from: child.<key>` names an entity that is not a child of this one | Use the child's `key`, and check its `parent_key` |
 | `... uses 'map', so the builder needs a coder` | The definition codes text, but no coder was given | Pass `coder=TerminologyMapper(...)` or `coder=AgenticCoder(...)` |
 | `coder must be a TerminologyMapper or a TextCoder ..., got ...` | `coder=` got something else, e.g. a retriever or a model name | Pass a `TerminologyMapper` built with that retriever, or a [coder](coding_text.md#writing-your-own-coder) |

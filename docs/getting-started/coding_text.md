@@ -107,7 +107,8 @@ tables.mappings_dataframe()[["text", "concept_name", "score", "rationale", "trac
 
 **The context.** The builder gives the agent, for each coded text: the other values of
 the mention (its attributes, and the first text of each child, e.g. the value
-`1.4` and unit `mg/dl` of a lab test), the line of the note it comes from, and the
+`1.4` and unit `mg/dl` of a lab test, and, for the row of a child mention, its
+parent's text), the line of the note it comes from, and the
 target column (`measurement.measurement_concept_id`). The domain and vocabularies of
 the `map` source still restrict the answer. Nothing changes in the YAML.
 
