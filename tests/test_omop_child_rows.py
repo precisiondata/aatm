@@ -361,3 +361,195 @@ def test_the_field_concept_is_checked_only_for_links_to_the_parent():
         obs_event_field_concept_id={"value": 1147300},
     )
     OmopTableBuilder(definitions(laterality), vocabulary=Lookup())
+
+
+# --- deeper hierarchies: ancestor.row_id and any depth -----------------------------
+
+DEEP_CONCEPTS = CONCEPTS + [
+    concept(3037697, "16112-5", "Estrogen receptor", "Measurement", "LOINC"),
+    concept(9191, "10828004", "Positive", "Meas Value"),
+    concept(1147165, "CDM221", "observation.observation_id", "Metadata", "CDM"),
+]
+
+
+class DeepLookup(FakeLookup):
+    def __init__(self):
+        super().__init__(concepts=DEEP_CONCEPTS, maps_to={})
+
+
+def biomarker_mapping(link="ancestor.row_id", field=1147127):
+    return {
+        "table": "measurement",
+        "fields": {
+            "person_id": {"from": "context.person_id"},
+            "measurement_concept_id": {"concept": "LOINC:16112-5"},
+            "measurement_date": {"from": "context.note_date"},
+            "measurement_type_concept_id": {"value": 32858},
+            "value_as_concept_id": {
+                "from": "attribute.result",
+                "concepts": {"positive": "SNOMED:10828004"},
+            },
+            "measurement_source_value": {"from": "text"},
+            "measurement_event_id": {"from": link},
+            "meas_event_field_concept_id": {"value": field},
+        },
+    }
+
+
+def deep_definitions(lesion=None, biomarker=None):
+    """Diagnosis -> lesion (a tumour focus, no row by default) -> biomarker."""
+    return EntityDefinitions(
+        entities=[
+            {
+                "name": "Cancer diagnosis",
+                "key": "cancer_diagnosis",
+                "definition": "A diagnosis of breast cancer.",
+                "omop": {
+                    **CANCER_MAPPING,
+                    "fields": {
+                        **CANCER_MAPPING["fields"],
+                        "condition_start_date": {"from": "context.note_date"},
+                    },
+                },
+            },
+            {
+                "name": "Cancer lesion",
+                "key": "cancer_lesion",
+                "definition": "A tumour focus or tested specimen.",
+                "has_parent": True,
+                "parent_key": "cancer_diagnosis",
+                **({"omop": lesion} if lesion else {}),
+            },
+            {
+                "name": "Cancer biomarker",
+                "key": "cancer_biomarker",
+                "definition": "A receptor result of a lesion.",
+                "has_parent": True,
+                "parent_key": "cancer_lesion",
+                "attributes": [
+                    {
+                        "key": "result",
+                        "description": "The result.",
+                        "labels": [
+                            {"value": "positive", "description": "Positive."},
+                            {"value": "negative", "description": "Negative."},
+                        ],
+                    }
+                ],
+                "omop": biomarker or biomarker_mapping(),
+            },
+        ]
+    )
+
+
+DEEP_TEXT = "Breast cancer: left lesion ER positive, right lesion ER positive."
+DEEP_ENTITIES = [
+    cancer("e1", "Breast cancer"),
+    mention("e2", "cancer_lesion", "left lesion", parents=["e1"]),
+    mention("e3", "cancer_biomarker", "ER positive", parents=["e2"], result="positive"),
+    mention("e4", "cancer_lesion", "right lesion", parents=["e1"]),
+    {
+        **mention(
+            "e5", "cancer_biomarker", "ER positive", parents=["e4"], result="positive"
+        ),
+        "occurrence": 2,
+    },
+]
+
+
+def deep_build(defs, entities=DEEP_ENTITIES, **kwargs):
+    builder = OmopTableBuilder(defs, vocabulary=DeepLookup())
+    result = extract(defs, DEEP_TEXT, entities)
+    note = ClinicalNote(
+        text=DEEP_TEXT, note_id=3, person_id=5, note_date=date(2025, 6, 1)
+    )
+    return builder.build([note], [result], **kwargs)
+
+
+def test_ancestor_row_id_skips_a_parent_without_a_row():
+    tables = deep_build(deep_definitions(), row_ids="note")
+
+    [condition_id] = tables["condition_occurrence"]["condition_occurrence_id"]
+    measurements = tables.to_dataframes(provenance=True)["measurement"]
+    assert measurements["measurement_event_id"].tolist() == [condition_id] * 2
+    assert measurements["meas_event_field_concept_id"].tolist() == [1147127] * 2
+    assert measurements["_entity_id"].tolist() == ["e3", "e5"]
+    assert measurements["value_as_concept_id"].tolist() == [9191, 9191]
+    assert tables.issues == []
+
+
+def test_a_grandchild_links_to_a_child_row():
+    # The lesion has a row too: parent.row_id is the lesion's row, at depth 2, and
+    # ancestor.row_id is the nearest row, the same one.
+    lesion = {
+        **laterality_mapping(),
+        "fields": {
+            k: v
+            for k, v in laterality_mapping()["fields"].items()
+            if k != "value_as_concept_id"
+        },
+    }
+    for link in ("parent.row_id", "ancestor.row_id"):
+        tables = deep_build(
+            deep_definitions(lesion, biomarker_mapping(link, field=1147165)),
+            id_start=1,
+        )
+        observations = tables["observation"]
+        assert observations["observation_event_id"].tolist() == [1, 1]
+        measurements = tables["measurement"]
+        assert measurements["measurement_event_id"].tolist() == (
+            observations["observation_id"].tolist()
+        )
+
+
+def test_parent_row_id_needs_the_immediate_parent_to_have_a_row():
+    with pytest.raises(
+        ValueError,
+        match="'cancer_lesion' has no 'omop' block. Use 'from: ancestor.row_id'",
+    ):
+        deep_definitions(biomarker=biomarker_mapping("parent.row_id"))
+
+
+def test_ancestor_row_id_needs_an_ancestor_with_a_row():
+    defs = deep_definitions().model_dump(by_alias=True, exclude_none=True)
+    del defs["entities"][0]["omop"]
+    with pytest.raises(
+        ValueError,
+        match=r"none of \['cancer_lesion', 'cancer_diagnosis'\] has an 'omop' block",
+    ):
+        EntityDefinitions.model_validate(defs)
+
+
+def test_ancestor_link_checks_the_field_of_the_ancestor_table():
+    with pytest.raises(
+        ValueError,
+        match="1147165 is the field of a observation row, but the linked row of "
+        "'cancer_diagnosis' is in condition_occurrence",
+    ):
+        deep_definitions(biomarker=biomarker_mapping(field=1147165))
+    with pytest.raises(ValueError, match="is not the field 'condition_occurrence"):
+        OmopTableBuilder(
+            deep_definitions(biomarker=biomarker_mapping(field=1147300)),
+            vocabulary=DeepLookup(),
+        )
+
+
+def test_a_mention_without_ancestor_rows_is_reported():
+    builder = OmopTableBuilder(deep_definitions(), vocabulary=DeepLookup())
+    del builder.mappings["cancer_diagnosis"]
+    result = extract(builder.entity_definitions, DEEP_TEXT, DEEP_ENTITIES[:3])
+
+    tables = builder.build([DEEP_TEXT], [result])
+
+    assert pd.isna(tables["measurement"].iloc[0]["measurement_event_id"])
+    [issue] = [i for i in tables.issues if i.reason == "no_parent_row"]
+    assert issue.detail.startswith("No ancestor of 'cancer_biomarker' mention 'e3'")
+
+
+def test_ancestors_lists_the_parent_first():
+    defs = deep_definitions()
+    assert [a.key for a in defs.ancestors("cancer_biomarker")] == [
+        "cancer_lesion",
+        "cancer_diagnosis",
+    ]
+    assert defs.ancestors("cancer_diagnosis") == []

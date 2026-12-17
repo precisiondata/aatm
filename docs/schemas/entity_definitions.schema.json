@@ -167,7 +167,7 @@
       "description": "Where one column's value comes from: `from`, `value` or `concept`.\n\nSee `aatm.omop.mapping` for examples.",
       "properties": {
         "from": {
-          "description": "Where in the note the value comes from: `text` (the mention), `attribute.<key>` (the label of an attribute), `child.<key>` (the text of the first child mention with that key), `context.<name>` (a value given with the note, e.g. `context.person_id`) or `parent.row_id` (on a child entity, the id of its parent mention's row, e.g. for `observation_event_id`). Use exactly one of `from`, `value` and `concept`.",
+          "description": "Where in the note the value comes from: `text` (the mention), `attribute.<key>` (the label of an attribute), `child.<key>` (the text of the first child mention with that key), `context.<name>` (a value given with the note, e.g. `context.person_id`), `parent.row_id` (on a child entity, the id of its parent mention's row, e.g. for `observation_event_id`) or `ancestor.row_id` (the id of the row of the nearest ancestor entity with an `omop` block). Use exactly one of `from`, `value` and `concept`.",
           "anyOf": [
             {
               "enum": [
@@ -178,7 +178,8 @@
                 "context.visit_occurrence_id",
                 "context.visit_detail_id",
                 "context.provider_id",
-                "parent.row_id"
+                "parent.row_id",
+                "ancestor.row_id"
               ]
             },
             {
@@ -186,7 +187,7 @@
               "pattern": "^(attribute|child)\\.\\S+$"
             }
           ],
-          "markdownDescription": "Where in the note the value comes from: `text` (the mention), `attribute.<key>` (the label of an attribute), `child.<key>` (the text of the first child mention with that key), `context.<name>` (a value given with the note, e.g. `context.person_id`) or `parent.row_id` (on a child entity, the id of its parent mention's row, e.g. for `observation_event_id`). Use exactly one of `from`, `value` and `concept`."
+          "markdownDescription": "Where in the note the value comes from: `text` (the mention), `attribute.<key>` (the label of an attribute), `child.<key>` (the text of the first child mention with that key), `context.<name>` (a value given with the note, e.g. `context.person_id`), `parent.row_id` (on a child entity, the id of its parent mention's row, e.g. for `observation_event_id`) or `ancestor.row_id` (the id of the row of the nearest ancestor entity with an `omop` block). Use exactly one of `from`, `value` and `concept`."
         },
         "value": {
           "anyOf": [

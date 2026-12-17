@@ -166,7 +166,7 @@ in `tables.issues_dataframe()`, with the row, the column, a reason and a detail.
 | `invalid_value` | A value does not fit its column, e.g. text that is not a number | Check the extracted text |
 | `truncated` | A text was longer than its column (50 characters for `*_source_value`) | Usually nothing |
 | `multiple_children` | A mention had two children of the same kind, e.g. two dates; the first was used | Check the note |
-| `no_parent_row` | A child's row links to its parent's row (`parent.row_id`), but the parent mention has no row; the column was left empty | Check that the parent entity has an `omop` block |
+| `no_parent_row` | A child's row links to its parent's or ancestor's row (`parent.row_id`, `ancestor.row_id`), but that mention has no row; the column was left empty | Check that the parent or ancestor entity has an `omop` block |
 | `single_date` | The note gave only an end date, earlier than the fallback start date (often the note date); the end date was used for both, as the CDM allows | Usually nothing |
 
 ---
@@ -374,6 +374,7 @@ Each column has one source:
 | `{from: child.<key>}` | The text of the mention's child with that key | `"05/12/2025"` |
 | `{from: context.<name>}` | A field of the `ClinicalNote` | `person_id` |
 | `{from: parent.row_id}` | On a child entity: the id of the row built from its parent mention (see [Rows from child mentions](#rows-from-child-mentions)) | `65537` |
+| `{from: ancestor.row_id}` | On a child entity: the id of the row of its nearest ancestor with an `omop` block (see [Deeper hierarchies](#deeper-hierarchies)) | `65537` |
 | `{value: <constant>}` | A fixed value | `32858` |
 | `{concept: "<VOCABULARY>:<code>"}` | The concept id of a code | `"LOINC:29463-7"` |
 
@@ -565,6 +566,40 @@ When a note has two cancers, each side points at its own diagnosis.
   coded child text is given its parent's text as context.
 - The parent can still read the child with `from: child.<key>`, e.g. to put a
   pre-coordinated concept in the condition row as well.
+
+### Deeper hierarchies
+
+A child's `omop` block works at any depth, and `parent.row_id` is always the row of
+the **immediate** parent: a grandchild with its own row can link to its parent's row,
+itself a child's row. When the parent has no row, use `{from: ancestor.row_id}`: the
+row of the nearest ancestor entity that has an `omop` block. Receptor results measured
+on a tumour focus, linked to the diagnosis:
+
+```yaml
+- name: Cancer lesion
+  key: cancer_lesion
+  definition: A tumour focus or tested specimen of a cancer, e.g. "left breast lesion".
+  has_parent: true
+  parent_key: cancer_diagnosis          # no omop block: the lesion has no row
+
+- name: Cancer biomarker
+  key: cancer_biomarker
+  definition: A receptor result of a lesion, e.g. "ER positive".
+  has_parent: true
+  parent_key: cancer_lesion
+  attributes: [...]
+  omop:
+    table: measurement
+    fields:
+      ...
+      measurement_event_id: {from: ancestor.row_id}         # the cancer_diagnosis row
+      meas_event_field_concept_id: {value: 1147127}         # condition_occurrence.condition_occurrence_id
+```
+
+Which entity an `ancestor.row_id` reads is known from the definitions, so the checks
+are the same as for `parent.row_id`: some ancestor must have an `omop` block, and the
+field concept must name that ancestor's table. `parent.row_id` under a parent without
+a row fails and suggests `ancestor.row_id`.
 
 ---
 
@@ -955,7 +990,7 @@ notes in chunks, write Parquet files as they go, and resume where they stopped. 
 | `Concepts not found in the vocabulary: ['LOINC:29463-8']` | A typo in a code, or that vocabulary was not downloaded from Athena | Check the code on Athena and that its vocabulary was included in `aatm init` |
 | `... is not a standard concept. Add 'maps_to: true' to use the standard concept it maps to` | A `*_concept_id` column got a non-standard code | Add `maps_to: true`, or use the standard concept's code |
 | `Table 'measurement' has no column 'value_as_numbr'` | A typo in a column name | Use the column names of the [CDM table](https://ohdsi.github.io/CommonDataModel/cdm55.html) |
-| `'from: parent.row_id' needs a row for the parent, but 'cancer_diagnosis' has no 'omop' block` | A child links to its parent's row, but the parent makes none | Add an `omop` block to the parent, or drop the link |
+| `'from: parent.row_id' needs a row for the parent, but 'cancer_diagnosis' has no 'omop' block` | A child links to its parent's row, but the parent makes none | Add an `omop` block to the parent, link to a higher row with `from: ancestor.row_id`, or drop the link |
 | `'observation_event_id' links to the parent's condition_occurrence row, so 'obs_event_field_concept_id' must say which field it is` | The field column of the link is missing | Add the value the message gives, e.g. `{value: 1147127}` |
 | `1147663 is the CDM 6.0 concept of condition_occurrence.condition_occurrence_id` | A field concept of CDM 6.0 | Use the CDM 5.x concept the message gives |
 | `'weight_val' is not a child entity of 'body_weight'` | `from: child.<key>` names an entity that is not a child of this one | Use the child's `key`, and check its `parent_key` |

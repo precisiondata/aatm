@@ -31,6 +31,8 @@ Each column has one source, or a list of sources tried in order:
 - ``{from: context.<name>}``: a value given with the note, see `ClinicalNote`.
 - ``{from: parent.row_id}``: on a child entity, the primary key of the row built from
   its parent mention, e.g. for ``observation_event_id`` (see below).
+- ``{from: ancestor.row_id}``: the same for the nearest ancestor entity with an
+  ``omop`` block, when the entities in between have none.
 - ``{value: <constant>}``: a fixed value, e.g. a type concept id.
 - ``{concept: "<VOCABULARY>:<code>"}``: the concept id of a code, looked up in the
   local OMOP vocabulary database.
@@ -65,6 +67,11 @@ of its ``condition_occurrence`` row:
       ...
 ```
 
+``parent.row_id`` is the immediate parent's row. When the parent has no ``omop`` block,
+``{from: ancestor.row_id}`` reads the row of the nearest ancestor that has one, e.g. a
+receptor result of a tumour focus (no row), linked to the cancer's
+``condition_occurrence``. Child ``omop`` blocks work at any depth.
+
 Text from the note can also be coded, with a ``from`` source and one of:
 
 - ``map: {domain: Measurement, min_score: 0.8}``: send the text through the
@@ -88,10 +95,14 @@ from aatm.omop.tables import (
     OMOP_TABLES,
 )
 
-SourceKind = Literal["text", "attribute", "child", "context", "parent"]
+SourceKind = Literal["text", "attribute", "child", "context", "parent", "ancestor"]
 
+ROW_LINK_KINDS = ("parent", "ancestor")
+"""Sources that read another mention's row: its parent's, or its nearest ancestor's
+with an ``omop`` block."""
 PARENT_FIELDS = ("row_id",)
-"""What ``from: parent.<name>`` can read: the primary key of the parent mention's row."""
+"""What ``from: parent.<name>`` and ``ancestor.<name>`` can read: the primary key of
+that mention's row."""
 
 
 class ClinicalNote(BaseModel):
@@ -169,10 +180,11 @@ class FieldSource(BaseModel):
         from: Where in the note the value comes from: ``text`` (the mention),
             ``attribute.<key>`` (the label of an attribute), ``child.<key>`` (the text
             of the first child mention with that key), ``context.<name>`` (a value
-            given with the note, e.g. ``context.person_id``) or ``parent.row_id`` (on
+            given with the note, e.g. ``context.person_id``), ``parent.row_id`` (on
             a child entity, the id of its parent mention's row, e.g. for
-            ``observation_event_id``). Use exactly one of ``from``, ``value`` and
-            ``concept``.
+            ``observation_event_id``) or ``ancestor.row_id`` (the id of the row of
+            the nearest ancestor entity with an ``omop`` block). Use exactly one of
+            ``from``, ``value`` and ``concept``.
         value: A fixed value, e.g. the type concept id ``32858`` (NLP).
         concept: A concept written as ``<VOCABULARY>:<code>``, e.g.
             ``"SNOMED:423740007"``. The column gets its concept id, looked up in the
@@ -254,16 +266,17 @@ class FieldSource(BaseModel):
                     raise ValueError(
                         f"'from: {kind}' needs a key, e.g. 'from: {kind}.<key>'"
                     )
-            elif kind == "parent":
+            elif kind in ROW_LINK_KINDS:
                 if key not in PARENT_FIELDS:
                     raise ValueError(
-                        f"Unknown source {self.from_!r}. A parent's row is read with "
-                        "'from: parent.row_id'"
+                        f"Unknown source {self.from_!r}. Another mention's row is "
+                        "read with 'from: parent.row_id' or 'from: ancestor.row_id'"
                     )
             else:
                 raise ValueError(
                     f"Unknown source {self.from_!r}. Use 'text', 'attribute.<key>', "
-                    "'child.<key>', 'context.<name>' or 'parent.row_id'"
+                    "'child.<key>', 'context.<name>', 'parent.row_id' or "
+                    "'ancestor.row_id'"
                 )
         if self.concepts is not None and self.kind != "attribute":
             raise ValueError("'concepts' can only be used with 'from: attribute.<key>'")
@@ -408,21 +421,40 @@ class OmopMapping(BaseModel):
         ]
 
 
+def linked_entity(kind: Optional[str], ancestors: list[Any]) -> Any:
+    """The entity whose row a ``parent.row_id`` or ``ancestor.row_id`` source reads.
+
+    Args:
+        kind: ``"parent"`` or ``"ancestor"``.
+        ancestors: The `EntityDefinition` of each ancestor, the parent first.
+
+    Returns:
+        The parent, if it has an ``omop`` block, for ``parent``; the nearest ancestor
+        with one for ``ancestor``; otherwise ``None``.
+    """
+    if kind == "parent":
+        return ancestors[0] if ancestors and ancestors[0].omop is not None else None
+    return next((a for a in ancestors if a.omop is not None), None)
+
+
 def validate_entity_mapping(
-    entity: Any, child_keys: set[str], parent: Any = None
+    entity: Any, child_keys: set[str], ancestors: Optional[list[Any]] = None
 ) -> None:
     """Check that an entity's ``omop`` block only refers to things the entity has.
 
     Args:
         entity: An `EntityDefinition` with an ``omop`` block.
         child_keys: Keys of the entities whose parent is this entity.
-        parent: The `EntityDefinition` of the entity's parent, if it has one.
+        ancestors: The `EntityDefinition` of each of the entity's ancestors, its
+            parent first.
 
     Raises:
         ValueError: If a source refers to an unknown attribute, label, child or
             context field, ``parent.row_id`` is used without a parent that has an
-            ``omop`` block, or a link to the parent's row names the wrong field.
+            ``omop`` block, ``ancestor.row_id`` without any ancestor that has one, or
+            a link to another row names the wrong field.
     """
+    ancestors = ancestors or []
     mapping: OmopMapping = entity.omop
     for column, sources in mapping.fields.items():
         for source in sources:
@@ -456,44 +488,63 @@ def validate_entity_mapping(
                     f"{where}: unknown context field {source.key!r}. "
                     f"Available: {list(CONTEXT_FIELDS)}"
                 )
-            elif source.kind == "parent":
-                if parent is None:
+            elif source.kind in ROW_LINK_KINDS:
+                if not ancestors:
                     raise ValueError(
                         f"{where}: 'from: {source.from_}' needs a parent entity, but "
                         f"{entity.key!r} is top-level"
                     )
-                if parent.omop is None:
+                if linked_entity(source.kind, ancestors) is not None:
+                    continue
+                if source.kind == "parent":
+                    hint = (
+                        " Use 'from: ancestor.row_id' for the row of an ancestor"
+                        if len(ancestors) > 1
+                        else ""
+                    )
                     raise ValueError(
                         f"{where}: 'from: {source.from_}' needs a row for the parent, "
-                        f"but {parent.key!r} has no 'omop' block"
+                        f"but {ancestors[0].key!r} has no 'omop' block.{hint}"
                     )
-    _check_event_link(entity, parent)
+                raise ValueError(
+                    f"{where}: 'from: {source.from_}' needs an ancestor with a row, "
+                    f"but none of {[a.key for a in ancestors]} has an 'omop' block"
+                )
+    _check_event_link(entity, ancestors)
 
 
-def _check_event_link(entity: Any, parent: Any) -> None:
-    """Check the field concept of a link to the parent's row (``*_event_id``).
+def _check_event_link(entity: Any, ancestors: list[Any]) -> None:
+    """Check the field concept of a link to another mention's row (``*_event_id``).
 
-    The concept must name the primary key of the parent's table, e.g. ``1147127``
+    The concept must name the primary key of the linked row's table, e.g. ``1147127``
     (``condition_occurrence.condition_occurrence_id``). Concepts this module does not
     know are checked by name against the vocabulary when the table builder is created.
     """
     mapping: OmopMapping = entity.omop
     link = OMOP_TABLES[mapping.table].event_link
-    if link is None or parent is None or parent.omop is None:
+    if link is None:
         return
     id_column, field_column = link
-    if not any(s.kind == "parent" for s in mapping.fields.get(id_column, [])):
-        return
-    parent_table = parent.omop.table
-    parent_field = f"{parent_table}.{OMOP_TABLES[parent_table].primary_key}"
-    expected = EVENT_FIELD_CONCEPTS[parent_table]
+    for source in mapping.fields.get(id_column, []):
+        target = linked_entity(source.kind, ancestors)
+        if source.kind in ROW_LINK_KINDS and target is not None:
+            _check_field_concepts(entity, id_column, field_column, target)
+
+
+def _check_field_concepts(
+    entity: Any, id_column: str, field_column: str, target: Any
+) -> None:
+    mapping: OmopMapping = entity.omop
+    target_table = target.omop.table
+    target_field = f"{target_table}.{OMOP_TABLES[target_table].primary_key}"
+    expected = EVENT_FIELD_CONCEPTS[target_table]
     where = f"Entity {entity.key!r}, column {field_column!r}"
-    fix = f"use {{value: {expected}}} ({parent_field})"
+    fix = f"use {{value: {expected}}} ({target_field})"
     if field_column not in mapping.fields:
         raise ValueError(
-            f"Entity {entity.key!r}: {id_column!r} links to the parent's "
-            f"{parent_table} row, so {field_column!r} must say which field it is: "
-            f"add '{field_column}: {{value: {expected}}}' ({parent_field})"
+            f"Entity {entity.key!r}: {id_column!r} links to the {target_table} row "
+            f"of {target.key!r}, so {field_column!r} must say which field it is: "
+            f"add '{field_column}: {{value: {expected}}}' ({target_field})"
         )
     for source in mapping.fields[field_column]:
         if source.value is None:
@@ -502,17 +553,17 @@ def _check_event_link(entity: Any, parent: Any) -> None:
             concept_id = int(source.value)
         except (TypeError, ValueError):
             continue  # reported as an invalid value when the row is built
-        if concept_id == CDM6_EVENT_FIELD_CONCEPTS[parent_table]:
+        if concept_id == CDM6_EVENT_FIELD_CONCEPTS[target_table]:
             raise ValueError(
-                f"{where}: {concept_id} is the CDM 6.0 concept of {parent_field}; "
+                f"{where}: {concept_id} is the CDM 6.0 concept of {target_field}; "
                 f"the CDM 5.4 tables built here {fix}"
             )
         for table, field_id in (
             *EVENT_FIELD_CONCEPTS.items(),
             *CDM6_EVENT_FIELD_CONCEPTS.items(),
         ):
-            if concept_id == field_id and table != parent_table:
+            if concept_id == field_id and table != target_table:
                 raise ValueError(
                     f"{where}: {concept_id} is the field of a {table} row, but the "
-                    f"parent's row is in {parent_table}: {fix}"
+                    f"linked row of {target.key!r} is in {target_table}: {fix}"
                 )

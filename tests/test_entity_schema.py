@@ -103,6 +103,9 @@ def test_each_table_lists_its_columns_without_the_primary_key():
         {"measurement_type_concept_id": {"value": 32858}},
         {
             "measurement_event_id": {"from": "parent.row_id"},
+        },
+        {
+            "measurement_event_id": {"from": "ancestor.row_id"},
             "meas_event_field_concept_id": {"value": 1147127},
         },
         {

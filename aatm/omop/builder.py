@@ -57,7 +57,14 @@ from aatm.omop.coding import (
     as_coder,
     reads_context,
 )
-from aatm.omop.mapping import ClinicalNote, ConceptRef, FieldSource, OmopMapping
+from aatm.omop.mapping import (
+    ROW_LINK_KINDS,
+    ClinicalNote,
+    ConceptRef,
+    FieldSource,
+    OmopMapping,
+    linked_entity,
+)
 from aatm.omop.tables import OMOP_TABLES, OmopTableRow
 from aatm.omop.vocabulary import (
     DEFAULT_VOCABULARY_DB,
@@ -283,16 +290,18 @@ class _RowContext:
         coded: dict[CodedKey, CodedText],
         parent: Optional[EntityRecord] = None,
         parent_row_id: Optional[int] = None,
+        ancestor_row_id: Optional[int] = None,
     ):
         self.table = table
         self.note_index = note_index
         self.note = note
         self.entity_id = entity_id
         self.coded = coded
-        # The parent mention of a child's row, and the id of the parent's row (None
-        # when the parent has no row).
+        # The parent mention of a child's row, the id of the parent's row (None
+        # when the parent has no row), and of the nearest ancestor's row.
         self.parent = parent
         self.parent_row_id = parent_row_id
+        self.ancestor_row_id = ancestor_row_id
         self.issues: list[OmopIssue] = []
         self.mappings: list[ConceptMapping] = []
 
@@ -479,16 +488,17 @@ class OmopTableBuilder:
         }
         if not self.mappings:
             raise ValueError("None of the entity definitions has an 'omop' mapping")
-        # The table of each mapped child's parent row, for links to it.
-        self.parent_tables: dict[str, str] = {}
+        # The table of the row each 'parent.row_id' and 'ancestor.row_id' source
+        # links to, by entity key and source kind.
+        self.link_tables: dict[tuple[str, str], str] = {}
         for entity in entity_definitions.entities:
-            parent = (
-                entity_definitions.get(entity.parent_key)
-                if entity.omop is not None and entity.parent_key is not None
-                else None
-            )
-            if parent is not None and parent.omop is not None:
-                self.parent_tables[entity.key] = parent.omop.table
+            if entity.omop is None:
+                continue
+            ancestors = entity_definitions.ancestors(entity.key)
+            for kind in ROW_LINK_KINDS:
+                target = linked_entity(kind, ancestors)
+                if target is not None:
+                    self.link_tables[(entity.key, kind)] = target.omop.table
 
         coded_sources = [
             (key, column, source)
@@ -663,23 +673,24 @@ class OmopTableBuilder:
     def _check_event_field(
         self, key: str, mapping: OmopMapping, column: str, concept: Concept
     ) -> None:
-        """Check that the field concept of a link to the parent's row names its table.
+        """Check that the field concept of a link to another row names its table.
 
         Field concepts are named after the field, e.g.
         ``condition_occurrence.condition_occurrence_id``.
         """
         link = OMOP_TABLES[mapping.table].event_link
-        parent_table = self.parent_tables.get(key)
-        if link is None or column != link[1] or parent_table is None:
+        if link is None or column != link[1]:
             return
-        if not any(s.kind == "parent" for s in mapping.fields.get(link[0], [])):
-            return
-        expected = f"{parent_table}.{OMOP_TABLES[parent_table].primary_key}"
-        if concept.concept_name != expected:
-            raise ValueError(
-                f"Entity {key!r}, column {column!r}: {concept} is not the field "
-                f"{expected!r} of the parent's row"
-            )
+        for source in mapping.fields.get(link[0], []):
+            table = self.link_tables.get((key, source.kind or ""))
+            if table is None:
+                continue
+            expected = f"{table}.{OMOP_TABLES[table].primary_key}"
+            if concept.concept_name != expected:
+                raise ValueError(
+                    f"Entity {key!r}, column {column!r}: {concept} is not the field "
+                    f"{expected!r} of the row {link[0]!r} links to"
+                )
 
     def describe_concepts(self) -> pd.DataFrame:
         """The concepts the mappings resolve to, for checking them before a run."""
@@ -764,9 +775,13 @@ class OmopTableBuilder:
             # when its children's rows are built. Keyed by the record object: a
             # child with two parents is two records, one under each.
             built: dict[int, int] = {}
+            # The row of each mention or, if it has none, of its nearest ancestor.
+            nearest: dict[int, int] = {}
             for record, parent, ordinal in iter_mentions(note_records):
                 mapping = self.mappings.get(record.key)
                 if mapping is None:
+                    if id(parent) in nearest:
+                        nearest[id(record)] = nearest[id(parent)]
                     continue
                 table = mapping.table
                 if row_ids == "note":
@@ -775,6 +790,7 @@ class OmopTableBuilder:
                     row_id = next_id.get(table, id_start)
                     next_id[table] = row_id + 1
                 built[id(record)] = row_id
+                nearest[id(record)] = row_id
                 ctx = _RowContext(
                     table,
                     note_index,
@@ -783,6 +799,7 @@ class OmopTableBuilder:
                     coded,
                     parent=parent,
                     parent_row_id=built.get(id(parent)),
+                    ancestor_row_id=nearest.get(id(parent)),
                 )
                 row = self._build_row(mapping, record, ctx, row_id)
                 for issue in ctx.issues:
@@ -1122,15 +1139,19 @@ class OmopTableBuilder:
 
         if source.kind == "context":
             return getattr(ctx.note, source.key)  # type: ignore[arg-type]
-        if source.kind == "parent":
-            if ctx.parent_row_id is None:
-                ctx.add(
-                    column,
-                    "no_parent_row",
-                    f"The parent of {record.key!r} mention {record.id!r} has no row; "
-                    f"{column} left empty",
+        if source.kind in ROW_LINK_KINDS:
+            linked = (
+                ctx.parent_row_id if source.kind == "parent" else ctx.ancestor_row_id
+            )
+            if linked is None:
+                mention = f"{record.key!r} mention {record.id!r}"
+                missing = (
+                    f"The parent of {mention} has no row"
+                    if source.kind == "parent"
+                    else f"No ancestor of {mention} has a row"
                 )
-            return ctx.parent_row_id
+                ctx.add(column, "no_parent_row", f"{missing}; {column} left empty")
+            return linked
         if source.kind == "child":
             children = record.children.get(source.key, [])  # type: ignore[arg-type]
             if len(children) > 1:

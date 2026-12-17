@@ -39,6 +39,7 @@ from aatm.data_models.extractors import (
 from aatm.omop.mapping import (
     CONTEXT_FIELDS,
     PARENT_FIELDS,
+    ROW_LINK_KINDS,
     FieldSource,
     MapSpec,
     OmopMapping,
@@ -231,7 +232,11 @@ def entity_definitions_schema() -> dict[str, Any]:
             "enum": [
                 "text",
                 *(f"context.{name}" for name in CONTEXT_FIELDS),
-                *(f"parent.{name}" for name in PARENT_FIELDS),
+                *(
+                    f"{kind}.{name}"
+                    for kind in ROW_LINK_KINDS
+                    for name in PARENT_FIELDS
+                ),
             ]
         },
         {"type": "string", "pattern": _KEYED_SOURCE_PATTERN},
