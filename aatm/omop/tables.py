@@ -30,6 +30,11 @@ class OmopTableRow(BaseModel):
             concept in ``observation_concept_id`` belongs to ``condition_occurrence``.
         date_ranges: Pairs of (start, end) columns where the end cannot come before
             the start. The builder drops an end that does and reports it.
+        event_link: The columns that link a row to another row (CDM 5.4): the
+            ``*_event_id`` column holding the other row's id, and the column holding
+            the concept of the field that id is, e.g. ``1147127`` for
+            ``condition_occurrence.condition_occurrence_id``. ``None`` for tables
+            without such a link.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -40,6 +45,7 @@ class OmopTableRow(BaseModel):
     concept_domains: ClassVar[dict[str, str]] = {}
     excluded_concept_domains: ClassVar[dict[str, frozenset[str]]] = {}
     date_ranges: ClassVar[tuple[tuple[str, str], ...]] = ()
+    event_link: ClassVar[Optional[tuple[str, str]]] = None
 
     @classmethod
     def domain_problem(cls, column: str, domain_id: Optional[str]) -> Optional[str]:
@@ -69,6 +75,10 @@ class Measurement(OmopTableRow):
 
     table_name: ClassVar[str] = "measurement"
     primary_key: ClassVar[str] = "measurement_id"
+    event_link: ClassVar[Optional[tuple[str, str]]] = (
+        "measurement_event_id",
+        "meas_event_field_concept_id",
+    )
     required_fields: ClassVar[tuple[str, ...]] = (
         "measurement_id",
         "person_id",
@@ -122,6 +132,10 @@ class Observation(OmopTableRow):
 
     table_name: ClassVar[str] = "observation"
     primary_key: ClassVar[str] = "observation_id"
+    event_link: ClassVar[Optional[tuple[str, str]]] = (
+        "observation_event_id",
+        "obs_event_field_concept_id",
+    )
     required_fields: ClassVar[tuple[str, ...]] = (
         "observation_id",
         "person_id",
@@ -329,3 +343,23 @@ OMOP_TABLES: dict[str, type[OmopTableRow]] = {
         DeviceExposure,
     )
 }
+
+EVENT_FIELD_CONCEPTS: dict[str, int] = {
+    "measurement": 1147138,
+    "observation": 1147165,
+    "condition_occurrence": 1147127,
+    "drug_exposure": 1147094,
+    "device_exposure": 1147115,
+}
+"""The CDM 5.x concept of each table's primary key field, e.g. ``1147127`` for
+``condition_occurrence.condition_occurrence_id``: the value of an
+``*_event_field_concept_id`` column whose ``*_event_id`` holds a row of that table."""
+
+CDM6_EVENT_FIELD_CONCEPTS: dict[str, int] = {
+    "measurement": 1147729,
+    "observation": 1147762,
+    "condition_occurrence": 1147663,
+    "drug_exposure": 1147707,
+    "device_exposure": 1147693,
+}
+"""The same fields in CDM 6.0, which the 5.4 tables built here should not use."""

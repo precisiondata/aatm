@@ -29,6 +29,8 @@ Each column has one source, or a list of sources tried in order:
   ``concepts: {<label>: "<VOCABULARY>:<code>"}`` to store a concept id instead.
 - ``{from: child.<key>}``: the text of the first child mention with that key.
 - ``{from: context.<name>}``: a value given with the note, see `ClinicalNote`.
+- ``{from: parent.row_id}``: on a child entity, the primary key of the row built from
+  its parent mention, e.g. for ``observation_event_id`` (see below).
 - ``{value: <constant>}``: a fixed value, e.g. a type concept id.
 - ``{concept: "<VOCABULARY>:<code>"}``: the concept id of a code, looked up in the
   local OMOP vocabulary database.
@@ -49,6 +51,20 @@ Two options adjust any source:
 - ``when: {attribute.<key>: [<label>, ...]}``: use the source only for mentions whose
   attribute has one of these labels; otherwise the next source is tried.
 
+A child entity (``has_parent: true``) can have an ``omop`` block too: each child mention
+becomes a row of its own, next to its parent's row, and ``{from: parent.row_id}`` links
+the two through the CDM 5.4 event columns. A cancer's laterality, as an ``observation``
+of its ``condition_occurrence`` row:
+
+```yaml
+  omop:
+    table: observation
+    fields:
+      observation_event_id: {from: parent.row_id}
+      obs_event_field_concept_id: {value: 1147127}  # condition_occurrence.condition_occurrence_id
+      ...
+```
+
 Text from the note can also be coded, with a ``from`` source and one of:
 
 - ``map: {domain: Measurement, min_score: 0.8}``: send the text through the
@@ -66,9 +82,16 @@ from typing import Any, Literal, Optional, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from aatm.omop.tables import OMOP_TABLES
+from aatm.omop.tables import (
+    CDM6_EVENT_FIELD_CONCEPTS,
+    EVENT_FIELD_CONCEPTS,
+    OMOP_TABLES,
+)
 
-SourceKind = Literal["text", "attribute", "child", "context"]
+SourceKind = Literal["text", "attribute", "child", "context", "parent"]
+
+PARENT_FIELDS = ("row_id",)
+"""What ``from: parent.<name>`` can read: the primary key of the parent mention's row."""
 
 
 class ClinicalNote(BaseModel):
@@ -145,9 +168,11 @@ class FieldSource(BaseModel):
     Attributes:
         from: Where in the note the value comes from: ``text`` (the mention),
             ``attribute.<key>`` (the label of an attribute), ``child.<key>`` (the text
-            of the first child mention with that key) or ``context.<name>`` (a value
-            given with the note, e.g. ``context.person_id``). Use exactly one of
-            ``from``, ``value`` and ``concept``.
+            of the first child mention with that key), ``context.<name>`` (a value
+            given with the note, e.g. ``context.person_id``) or ``parent.row_id`` (on
+            a child entity, the id of its parent mention's row, e.g. for
+            ``observation_event_id``). Use exactly one of ``from``, ``value`` and
+            ``concept``.
         value: A fixed value, e.g. the type concept id ``32858`` (NLP).
         concept: A concept written as ``<VOCABULARY>:<code>``, e.g.
             ``"SNOMED:423740007"``. The column gets its concept id, looked up in the
@@ -229,10 +254,16 @@ class FieldSource(BaseModel):
                     raise ValueError(
                         f"'from: {kind}' needs a key, e.g. 'from: {kind}.<key>'"
                     )
+            elif kind == "parent":
+                if key not in PARENT_FIELDS:
+                    raise ValueError(
+                        f"Unknown source {self.from_!r}. A parent's row is read with "
+                        "'from: parent.row_id'"
+                    )
             else:
                 raise ValueError(
                     f"Unknown source {self.from_!r}. Use 'text', 'attribute.<key>', "
-                    "'child.<key>' or 'context.<name>'"
+                    "'child.<key>', 'context.<name>' or 'parent.row_id'"
                 )
         if self.concepts is not None and self.kind != "attribute":
             raise ValueError("'concepts' can only be used with 'from: attribute.<key>'")
@@ -377,23 +408,22 @@ class OmopMapping(BaseModel):
         ]
 
 
-def validate_entity_mapping(entity: Any, child_keys: set[str]) -> None:
+def validate_entity_mapping(
+    entity: Any, child_keys: set[str], parent: Any = None
+) -> None:
     """Check that an entity's ``omop`` block only refers to things the entity has.
 
     Args:
         entity: An `EntityDefinition` with an ``omop`` block.
         child_keys: Keys of the entities whose parent is this entity.
+        parent: The `EntityDefinition` of the entity's parent, if it has one.
 
     Raises:
-        ValueError: If the entity is not top-level, or a source refers to an unknown
-            attribute, label, child or context field.
+        ValueError: If a source refers to an unknown attribute, label, child or
+            context field, ``parent.row_id`` is used without a parent that has an
+            ``omop`` block, or a link to the parent's row names the wrong field.
     """
     mapping: OmopMapping = entity.omop
-    if entity.has_parent:
-        raise ValueError(
-            f"Entity {entity.key!r} has a parent; only top-level entities can have an "
-            "'omop' mapping. Map child values from the parent with 'from: child.<key>'"
-        )
     for column, sources in mapping.fields.items():
         for source in sources:
             where = f"Entity {entity.key!r}, column {column!r}"
@@ -425,4 +455,64 @@ def validate_entity_mapping(entity: Any, child_keys: set[str]) -> None:
                 raise ValueError(
                     f"{where}: unknown context field {source.key!r}. "
                     f"Available: {list(CONTEXT_FIELDS)}"
+                )
+            elif source.kind == "parent":
+                if parent is None:
+                    raise ValueError(
+                        f"{where}: 'from: {source.from_}' needs a parent entity, but "
+                        f"{entity.key!r} is top-level"
+                    )
+                if parent.omop is None:
+                    raise ValueError(
+                        f"{where}: 'from: {source.from_}' needs a row for the parent, "
+                        f"but {parent.key!r} has no 'omop' block"
+                    )
+    _check_event_link(entity, parent)
+
+
+def _check_event_link(entity: Any, parent: Any) -> None:
+    """Check the field concept of a link to the parent's row (``*_event_id``).
+
+    The concept must name the primary key of the parent's table, e.g. ``1147127``
+    (``condition_occurrence.condition_occurrence_id``). Concepts this module does not
+    know are checked by name against the vocabulary when the table builder is created.
+    """
+    mapping: OmopMapping = entity.omop
+    link = OMOP_TABLES[mapping.table].event_link
+    if link is None or parent is None or parent.omop is None:
+        return
+    id_column, field_column = link
+    if not any(s.kind == "parent" for s in mapping.fields.get(id_column, [])):
+        return
+    parent_table = parent.omop.table
+    parent_field = f"{parent_table}.{OMOP_TABLES[parent_table].primary_key}"
+    expected = EVENT_FIELD_CONCEPTS[parent_table]
+    where = f"Entity {entity.key!r}, column {field_column!r}"
+    fix = f"use {{value: {expected}}} ({parent_field})"
+    if field_column not in mapping.fields:
+        raise ValueError(
+            f"Entity {entity.key!r}: {id_column!r} links to the parent's "
+            f"{parent_table} row, so {field_column!r} must say which field it is: "
+            f"add '{field_column}: {{value: {expected}}}' ({parent_field})"
+        )
+    for source in mapping.fields[field_column]:
+        if source.value is None:
+            continue
+        try:
+            concept_id = int(source.value)
+        except (TypeError, ValueError):
+            continue  # reported as an invalid value when the row is built
+        if concept_id == CDM6_EVENT_FIELD_CONCEPTS[parent_table]:
+            raise ValueError(
+                f"{where}: {concept_id} is the CDM 6.0 concept of {parent_field}; "
+                f"the CDM 5.4 tables built here {fix}"
+            )
+        for table, field_id in (
+            *EVENT_FIELD_CONCEPTS.items(),
+            *CDM6_EVENT_FIELD_CONCEPTS.items(),
+        ):
+            if concept_id == field_id and table != parent_table:
+                raise ValueError(
+                    f"{where}: {concept_id} is the field of a {table} row, but the "
+                    f"parent's row is in {parent_table}: {fix}"
                 )

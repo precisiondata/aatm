@@ -206,11 +206,12 @@ def test_unknown_table_fails_when_loaded():
         ecog_definitions(omop={"table": "measurements", "fields": {}})
 
 
-def test_mapping_on_a_child_entity_fails_when_loaded():
+def test_a_child_entity_can_have_a_mapping():
+    # Rows built from child mentions: see test_omop_child_rows.py.
     defs = ecog_definitions().model_dump(by_alias=True, exclude_none=True)
     defs["entities"][1]["omop"] = {"table": "measurement", "fields": {}}
-    with pytest.raises(ValueError, match="only top-level entities"):
-        EntityDefinitions.model_validate(defs)
+    loaded = EntityDefinitions.model_validate(defs)
+    assert loaded.get("assessment_date").omop.table == "measurement"
 
 
 # --- concept resolution ---------------------------------------------------------

@@ -13,7 +13,8 @@ supported OMOP tables, the columns of each one, the forms of ``from:`` and
 the ``Attributes:`` sections of the models' docstrings.
 
 Loading a file with `EntityDefinitions.from_yaml` stays the full check: the schema
-cannot see, for example, whether ``child.<key>`` names a real child entity.
+cannot see, for example, whether ``child.<key>`` names a real child entity, or
+whether the parent of an entity using ``parent.row_id`` has an ``omop`` block.
 
 A copy is committed as ``docs/schemas/entity_definitions.schema.json`` and published
 with the documentation at `SCHEMA_URL`. ``aatm schema`` writes it next to your files,
@@ -35,7 +36,13 @@ from aatm.data_models.extractors import (
     EntityDefinition,
     _KEY_PATTERN,
 )
-from aatm.omop.mapping import CONTEXT_FIELDS, FieldSource, MapSpec, OmopMapping
+from aatm.omop.mapping import (
+    CONTEXT_FIELDS,
+    PARENT_FIELDS,
+    FieldSource,
+    MapSpec,
+    OmopMapping,
+)
 from aatm.omop.tables import OMOP_TABLES
 
 SCHEMA_FILENAME = "entity_definitions.schema.json"
@@ -220,7 +227,13 @@ def entity_definitions_schema() -> dict[str, Any]:
     props = source["properties"]
     del props["from"]["type"]
     props["from"]["anyOf"] = [
-        {"enum": ["text", *(f"context.{name}" for name in CONTEXT_FIELDS)]},
+        {
+            "enum": [
+                "text",
+                *(f"context.{name}" for name in CONTEXT_FIELDS),
+                *(f"parent.{name}" for name in PARENT_FIELDS),
+            ]
+        },
         {"type": "string", "pattern": _KEYED_SOURCE_PATTERN},
     ]
     del props["concept"]["$ref"]

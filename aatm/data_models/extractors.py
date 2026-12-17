@@ -274,7 +274,12 @@ class EntityDefinitions(BaseModel):
                 child_keys = {
                     e.key for e in self.entities if e.parent_key == entity.key
                 }
-                validate_entity_mapping(entity, child_keys)
+                parent = (
+                    self.get(entity.parent_key)
+                    if entity.parent_key is not None
+                    else None
+                )
+                validate_entity_mapping(entity, child_keys, parent)
         return self
 
     @property
