@@ -191,7 +191,7 @@ See the [Information extraction quick start](quick_start_extraction.md).
 
 The OMOP pipeline adds three pieces after extraction:
 
-- **`omop` blocks** in the entity definitions say which CDM table an entity fills and where each column's value comes from: the mention's text, a child, an attribute's label, the note's context, a fixed code, a code lookup, or the coder. They are never sent to the model. See [From notes to OMOP tables](omop_tables.md).
+- **`omop` blocks** in the entity definitions say which CDM table an entity fills and where each column's value comes from: the mention's text, a child, an attribute's label, the note's context, the id of the parent mention's row, a fixed code, a code lookup, or the coder. A child entity can have its own `omop` block, for rows linked to its parent's row. They are never sent to the model. See [From notes to OMOP tables](omop_tables.md).
 - **Coder** (`TextCoder`): turns extracted text into a standard concept id, for `map` sources. A configured `TerminologyMapper`, the concept search agent (`AgenticCoder`), or your own. Results can be cached on disk across runs. See [Coding extracted text](coding_text.md).
 - **Table builder** (`OmopTableBuilder`): builds the rows from the validated entities, checks every concept against the vocabulary database (standard, right domain), and records each row's provenance and every gap as an issue.
 

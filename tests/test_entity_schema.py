@@ -102,6 +102,13 @@ def test_each_table_lists_its_columns_without_the_primary_key():
         {"unit_concept_id": {"from": "child.unit", "lookup": "UCUM"}},
         {"measurement_type_concept_id": {"value": 32858}},
         {
+            "measurement_event_id": {"from": "parent.row_id"},
+        },
+        {
+            "measurement_event_id": {"from": "ancestor.row_id"},
+            "meas_event_field_concept_id": {"value": 1147127},
+        },
+        {
             "measurement_date": [
                 {"from": "child.date", "as": "date", "when": {"attribute.k": ["x"]}},
                 {"from": "context.note_date"},
@@ -119,6 +126,7 @@ def test_valid_sources(validator, fields):
         ({"from": "contxt.person_id"}, "is not valid under any of the given schemas"),
         ({"from": "context.patient"}, "is not valid under any of the given schemas"),
         ({"from": "attribute"}, "is not valid under any of the given schemas"),
+        ({"from": "parent.text"}, "is not valid under any of the given schemas"),
         ({"concept": "29463-7"}, "is not valid under any of the given schemas"),
         ({"from": "text", "value": 1}, "is valid under each of"),
         ({"maps_to": True}, "is not valid under any of the given schemas"),

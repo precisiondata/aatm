@@ -4,6 +4,22 @@
 
 ### New
 
+- **Rows from child mentions, linked to their parent's row**
+  ([#131](https://github.com/precisiondata/aatm/issues/131)). A child entity
+  (`has_parent: true`) can now have an `omop` block: each child mention becomes a row
+  of its own, built next to its parent's row. The new column source
+  `{from: parent.row_id}` gives the id of the parent's row, for the CDM 5.4 event
+  columns, e.g. the laterality of a cancer as an `observation` with
+  `observation_event_id: {from: parent.row_id}` and
+  `obs_event_field_concept_id: {value: 1147127}` (its `condition_occurrence`).
+  Loading checks that the parent has an `omop` block and that the field concept names
+  the parent's table; a child whose parent has no row is reported as `no_parent_row`.
+  Child `omop` blocks work at any depth, and `{from: ancestor.row_id}` links to the
+  nearest ancestor with an `omop` block when the parent has none, e.g. a biomarker of
+  a tumour focus (no row) linked to the cancer's `condition_occurrence`.
+  With `row_ids="note"`, child mentions are numbered after the top-level ones, so
+  existing ids do not change. See
+  [Rows from child mentions](getting-started/omop_tables.md#rows-from-child-mentions).
 - **Task instructions for the concept search agent**
   ([#127](https://github.com/precisiondata/aatm/issues/127)). `AgenticCoder`,
   `AgenticSelector` and `ConceptSearchAgent` take `instructions`, rules for every text

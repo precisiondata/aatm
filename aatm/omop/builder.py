@@ -23,7 +23,15 @@ across batches and runs; see `aatm.omop.cache`.
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence, get_args
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Iterator,
+    Literal,
+    Optional,
+    Sequence,
+    get_args,
+)
 
 import asyncio
 import inspect
@@ -49,7 +57,14 @@ from aatm.omop.coding import (
     as_coder,
     reads_context,
 )
-from aatm.omop.mapping import ClinicalNote, ConceptRef, FieldSource, OmopMapping
+from aatm.omop.mapping import (
+    ROW_LINK_KINDS,
+    ClinicalNote,
+    ConceptRef,
+    FieldSource,
+    OmopMapping,
+    linked_entity,
+)
 from aatm.omop.tables import OMOP_TABLES, OmopTableRow
 from aatm.omop.vocabulary import (
     DEFAULT_VOCABULARY_DB,
@@ -80,6 +95,7 @@ IssueReason = Literal[
     "low_confidence",
     "domain_mismatch",
     "single_date",
+    "no_parent_row",
 ]
 
 # ("map", domain, vocabularies) or ("lookup", vocabulary_id)
@@ -272,12 +288,20 @@ class _RowContext:
         note: ClinicalNote,
         entity_id: str,
         coded: dict[CodedKey, CodedText],
+        parent: Optional[EntityRecord] = None,
+        parent_row_id: Optional[int] = None,
+        ancestor_row_id: Optional[int] = None,
     ):
         self.table = table
         self.note_index = note_index
         self.note = note
         self.entity_id = entity_id
         self.coded = coded
+        # The parent mention of a child's row, the id of the parent's row (None
+        # when the parent has no row), and of the nearest ancestor's row.
+        self.parent = parent
+        self.parent_row_id = parent_row_id
+        self.ancestor_row_id = ancestor_row_id
         self.issues: list[OmopIssue] = []
         self.mappings: list[ConceptMapping] = []
 
@@ -306,9 +330,10 @@ def note_row_id(note_id: Optional[int], ordinal: int) -> int:
     """A row's primary key derived from its note: ``note_id * 65536 + ordinal``.
 
     `ordinal` is the position (from 1) of the mention among the note's top-level
-    mentions, in document order, whatever their table. It depends only on the
-    extraction result, so the id stays the same when the note is built again, in
-    another batch, run or shard, or after the mappings change. Ids are unique across
+    mentions, in document order, whatever their table. Child mentions are numbered
+    after them, see `iter_mentions`. It depends only on the extraction result, so the
+    id stays the same when the note is built again, in another batch, run or shard, or
+    after the mappings change. Ids are unique across
     tables and fit a signed 64-bit integer (``BIGINT``); they do not fit 32 bits once
     ``note_id`` exceeds 32767.
 
@@ -325,6 +350,33 @@ def note_row_id(note_id: Optional[int], ordinal: int) -> int:
             f"Note {note_id} has more than {MAX_MENTIONS_PER_NOTE} mentions"
         )
     return (note_id << ROW_ID_BITS) | ordinal
+
+
+def iter_mentions(
+    records: Sequence[EntityRecord],
+) -> Iterator[tuple[EntityRecord, Optional[EntityRecord], int]]:
+    """Every mention of a note with its parent mention and its ordinal.
+
+    Yields ``(record, parent, ordinal)``, parents before their children. Top-level
+    mentions (``parent`` is ``None``) have ordinals 1 to N in document order, as they
+    had before child mentions could have rows, and child mentions N + 1 onwards, in the
+    order they are yielded. A child with several parents is yielded once under each,
+    with an ordinal each.
+    """
+    next_ordinal = len(records) + 1
+
+    def children(record: EntityRecord) -> Iterator[tuple[EntityRecord, Any, int]]:
+        nonlocal next_ordinal
+        for kids in record.children.values():
+            for kid in kids:
+                ordinal = next_ordinal
+                next_ordinal += 1
+                yield kid, record, ordinal
+                yield from children(kid)
+
+    for ordinal, record in enumerate(records, start=1):
+        yield record, None, ordinal
+        yield from children(record)
 
 
 def _parse_date(text: str, dayfirst: bool) -> tuple[Optional[date], bool]:
@@ -436,6 +488,17 @@ class OmopTableBuilder:
         }
         if not self.mappings:
             raise ValueError("None of the entity definitions has an 'omop' mapping")
+        # The table of the row each 'parent.row_id' and 'ancestor.row_id' source
+        # links to, by entity key and source kind.
+        self.link_tables: dict[tuple[str, str], str] = {}
+        for entity in entity_definitions.entities:
+            if entity.omop is None:
+                continue
+            ancestors = entity_definitions.ancestors(entity.key)
+            for kind in ROW_LINK_KINDS:
+                target = linked_entity(kind, ancestors)
+                if target is not None:
+                    self.link_tables[(entity.key, kind)] = target.omop.table
 
         coded_sources = [
             (key, column, source)
@@ -587,6 +650,9 @@ class OmopTableBuilder:
                                 f"{concept_id} not found in the vocabulary"
                             )
                         concepts.append(constant_concepts[concept_id])
+                        self._check_event_field(
+                            key, mapping, column, constant_concepts[concept_id]
+                        )
                     for concept in concepts:
                         if column.endswith("_concept_id") and not column.endswith(
                             "source_concept_id"
@@ -603,6 +669,28 @@ class OmopTableBuilder:
                                 f"Entity {key!r}, column {column!r}: {concept} is "
                                 f"{problem}"
                             )
+
+    def _check_event_field(
+        self, key: str, mapping: OmopMapping, column: str, concept: Concept
+    ) -> None:
+        """Check that the field concept of a link to another row names its table.
+
+        Field concepts are named after the field, e.g.
+        ``condition_occurrence.condition_occurrence_id``.
+        """
+        link = OMOP_TABLES[mapping.table].event_link
+        if link is None or column != link[1]:
+            return
+        for source in mapping.fields.get(link[0], []):
+            table = self.link_tables.get((key, source.kind or ""))
+            if table is None:
+                continue
+            expected = f"{table}.{OMOP_TABLES[table].primary_key}"
+            if concept.concept_name != expected:
+                raise ValueError(
+                    f"Entity {key!r}, column {column!r}: {concept} is not the field "
+                    f"{expected!r} of the row {link[0]!r} links to"
+                )
 
     def describe_concepts(self) -> pd.DataFrame:
         """The concepts the mappings resolve to, for checking them before a run."""
@@ -683,9 +771,17 @@ class OmopTableBuilder:
                 )
                 for review in results[note_index].attribute_reviews
             )
-            for ordinal, record in enumerate(note_records, start=1):
+            # Parents come before their children, so a parent's row id is known
+            # when its children's rows are built. Keyed by the record object: a
+            # child with two parents is two records, one under each.
+            built: dict[int, int] = {}
+            # The row of each mention or, if it has none, of its nearest ancestor.
+            nearest: dict[int, int] = {}
+            for record, parent, ordinal in iter_mentions(note_records):
                 mapping = self.mappings.get(record.key)
                 if mapping is None:
+                    if id(parent) in nearest:
+                        nearest[id(record)] = nearest[id(parent)]
                     continue
                 table = mapping.table
                 if row_ids == "note":
@@ -693,7 +789,18 @@ class OmopTableBuilder:
                 else:
                     row_id = next_id.get(table, id_start)
                     next_id[table] = row_id + 1
-                ctx = _RowContext(table, note_index, note, record.id, coded)
+                built[id(record)] = row_id
+                nearest[id(record)] = row_id
+                ctx = _RowContext(
+                    table,
+                    note_index,
+                    note,
+                    record.id,
+                    coded,
+                    parent=parent,
+                    parent_row_id=built.get(id(parent)),
+                    ancestor_row_id=nearest.get(id(parent)),
+                )
                 row = self._build_row(mapping, record, ctx, row_id)
                 for issue in ctx.issues:
                     issue.row_id = row_id
@@ -727,17 +834,20 @@ class OmopTableBuilder:
         text: str,
         record: EntityRecord,
         note: ClinicalNote | str,
+        parent: Optional[EntityRecord] = None,
     ) -> Any:
         """The context of a coded text: the rest of the mention, and its note line.
 
         For ``from: text`` or ``attribute`` sources: the mention's attributes and the
-        first text of each child, e.g. the value and unit of a lab test. For a
-        ``from: child.<key>`` source: the parent mention's text, its attributes and the
-        other children.
+        first text of each child, e.g. the value and unit of a lab test, and, for the
+        row of a child mention, its parent's text. For a ``from: child.<key>`` source:
+        the parent mention's text, its attributes and the other children.
         """
         from aatm.concept_search.agent import CodingContext
 
         related: dict[str, str] = {}
+        if parent is not None:
+            related[parent.key] = parent.text
         if source.kind == "child":
             related[record.key] = record.text
         for key, label in record.attributes.items():
@@ -765,11 +875,12 @@ class OmopTableBuilder:
         text: str,
         record: EntityRecord,
         note: ClinicalNote | str,
+        parent: Optional[EntityRecord] = None,
     ) -> tuple[str, Any]:
         """The cache key of a text's context and the context, for coders that read it."""
         if key[0] != "map" or not self._coder_uses_context:
             return "", None
-        context = self._context(source, table, column, text, record, note)
+        context = self._context(source, table, column, text, record, note, parent)
         return context.cache_key(), context
 
     def _code_texts(
@@ -784,7 +895,7 @@ class OmopTableBuilder:
         requests: dict[CodingKey, dict[tuple[str, str], Any]] = {}
         counts: dict[CodingKey, dict[tuple[str, str], int]] = {}
         for note, note_records in zip(notes, records):
-            for record in note_records:
+            for record, parent, _ in iter_mentions(note_records):
                 mapping = self.mappings.get(record.key)
                 if mapping is None:
                     continue
@@ -798,7 +909,14 @@ class OmopTableBuilder:
                         text = raw.strip()
                         key = self._coding_key(mapping.table, column, source)
                         context_key, context = self._context_key(
-                            key, source, mapping.table, column, text, record, note
+                            key,
+                            source,
+                            mapping.table,
+                            column,
+                            text,
+                            record,
+                            note,
+                            parent,
                         )
                         requests.setdefault(key, {})[(text, context_key)] = context
                         seen = counts.setdefault(key, {})
@@ -1021,6 +1139,19 @@ class OmopTableBuilder:
 
         if source.kind == "context":
             return getattr(ctx.note, source.key)  # type: ignore[arg-type]
+        if source.kind in ROW_LINK_KINDS:
+            linked = (
+                ctx.parent_row_id if source.kind == "parent" else ctx.ancestor_row_id
+            )
+            if linked is None:
+                mention = f"{record.key!r} mention {record.id!r}"
+                missing = (
+                    f"The parent of {mention} has no row"
+                    if source.kind == "parent"
+                    else f"No ancestor of {mention} has a row"
+                )
+                ctx.add(column, "no_parent_row", f"{missing}; {column} left empty")
+            return linked
         if source.kind == "child":
             children = record.children.get(source.key, [])  # type: ignore[arg-type]
             if len(children) > 1:
@@ -1064,7 +1195,7 @@ class OmopTableBuilder:
         method: Literal["map", "lookup"] = "map" if key[0] == "map" else "lookup"
         text = raw.strip()
         context_key, _ = self._context_key(
-            key, source, ctx.table, column, text, record, ctx.note
+            key, source, ctx.table, column, text, record, ctx.note, ctx.parent
         )
         result = ctx.coded.get((key, text, context_key)) or CodedText(text=text)
         how = (

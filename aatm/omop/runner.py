@@ -123,7 +123,8 @@ run starts, so no row is written twice.
 ## Row ids
 
 Primary keys are derived from the note: ``note_id * 65536 + n``, where ``n`` is the
-position of the mention in the note (see `aatm.omop.builder.note_row_id`). They are
+position of the mention in the note, child mentions after the top-level ones (see
+`aatm.omop.builder.note_row_id`). They are
 the same whichever chunk, run or shard builds the note, and after a rebuild, and they
 are unique across tables. They need a 64-bit (``BIGINT``) column.
 """

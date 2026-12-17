@@ -334,7 +334,8 @@ Each machine keeps its own coding cache: entries are not shared across machines.
 ## Row ids
 
 The primary keys of a run are derived from the note:
-`note_id * 65536 + n`, where `n` is the position of the mention in the note. The same
+`note_id * 65536 + n`, where `n` is the position of the mention in the note (top-level
+mentions first, then [child mentions](omop_tables.md#rows-from-child-mentions)). The same
 note gets the same ids in any chunk, after a resume or a rebuild, and in separate runs
 over parts of a dataset, such as shards; ids never repeat across tables. They need a 64-bit (`BIGINT`)
 column. `OmopTableBuilder.build(..., row_ids="note")` numbers rows the same way.

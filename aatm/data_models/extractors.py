@@ -274,7 +274,7 @@ class EntityDefinitions(BaseModel):
                 child_keys = {
                     e.key for e in self.entities if e.parent_key == entity.key
                 }
-                validate_entity_mapping(entity, child_keys)
+                validate_entity_mapping(entity, child_keys, self.ancestors(entity.key))
         return self
 
     @property
@@ -289,6 +289,17 @@ class EntityDefinitions(BaseModel):
     def get(self, key: str) -> Optional[EntityDefinition]:
         """Return the entity definition with this key, or ``None``."""
         return next((e for e in self.entities if e.key == key), None)
+
+    def ancestors(self, key: str) -> List[EntityDefinition]:
+        """The definitions of an entity's parent, its parent's parent, and so on."""
+        found: List[EntityDefinition] = []
+        entity = self.get(key)
+        while entity is not None and entity.parent_key is not None:
+            entity = self.get(entity.parent_key)
+            if entity is None or entity in found:
+                break
+            found.append(entity)
+        return found
 
     @property
     def parent_keys(self) -> dict[str, str]:
