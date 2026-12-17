@@ -2820,7 +2820,7 @@ a condition on it.</p>
 <h2 id="notes-to-omop-tables">Notes to OMOP tables</h2>
 <p>The OMOP pipeline adds three pieces after extraction:</p>
 <ul>
-<li><strong><code>omop</code> blocks</strong> in the entity definitions say which CDM table an entity fills and where each column's value comes from: the mention's text, a child, an attribute's label, the note's context, a fixed code, a code lookup, or the coder. They are never sent to the model. See <a href="../omop_tables/">From notes to OMOP tables</a>.</li>
+<li><strong><code>omop</code> blocks</strong> in the entity definitions say which CDM table an entity fills and where each column's value comes from: the mention's text, a child, an attribute's label, the note's context, the id of the parent mention's row, a fixed code, a code lookup, or the coder. A child entity can have its own <code>omop</code> block, for rows linked to its parent's row. They are never sent to the model. See <a href="../omop_tables/">From notes to OMOP tables</a>.</li>
 <li><strong>Coder</strong> (<code>TextCoder</code>): turns extracted text into a standard concept id, for <code>map</code> sources. A configured <code>TerminologyMapper</code>, the concept search agent (<code>AgenticCoder</code>), or your own. Results can be cached on disk across runs. See <a href="../coding_text/">Coding extracted text</a>.</li>
 <li><strong>Table builder</strong> (<code>OmopTableBuilder</code>): builds the rows from the validated entities, checks every concept against the vocabulary database (standard, right domain), and records each row's provenance and every gap as an issue.</li>
 </ul>

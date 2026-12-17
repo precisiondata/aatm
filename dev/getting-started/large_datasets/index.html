@@ -2942,7 +2942,8 @@ the output folder, e.g. as a SLURM array job:</p>
 <p>Each machine keeps its own coding cache: entries are not shared across machines.</p>
 <h2 id="row-ids">Row ids</h2>
 <p>The primary keys of a run are derived from the note:
-<code>note_id * 65536 + n</code>, where <code>n</code> is the position of the mention in the note. The same
+<code>note_id * 65536 + n</code>, where <code>n</code> is the position of the mention in the note (top-level
+mentions first, then <a href="../omop_tables/#rows-from-child-mentions">child mentions</a>). The same
 note gets the same ids in any chunk, after a resume or a rebuild, and in separate runs
 over parts of a dataset, such as shards; ids never repeat across tables. They need a 64-bit (<code>BIGINT</code>)
 column. <code>OmopTableBuilder.build(..., row_ids="note")</code> numbers rows the same way.</p>

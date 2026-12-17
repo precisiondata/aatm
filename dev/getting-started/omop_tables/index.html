@@ -1311,6 +1311,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#rows-from-child-mentions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rows from child mentions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rows from child mentions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#deeper-hierarchies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deeper hierarchies
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-observation-table" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2911,6 +2939,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#rows-from-child-mentions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rows from child mentions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rows from child mentions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#deeper-hierarchies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deeper hierarchies
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-observation-table" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3367,6 +3423,11 @@ in <code>tables.issues_dataframe()</code>, with the row, the column, a reason an
 <td>Check the note</td>
 </tr>
 <tr>
+<td><code>no_parent_row</code></td>
+<td>A child's row links to its parent's or ancestor's row (<code>parent.row_id</code>, <code>ancestor.row_id</code>), but that mention has no row; the column was left empty</td>
+<td>Check that the parent or ancestor entity has an <code>omop</code> block</td>
+</tr>
+<tr>
 <td><code>single_date</code></td>
 <td>The note gave only an end date, earlier than the fallback start date (often the note date); the end date was used for both, as the CDM allows</td>
 <td>Usually nothing</td>
@@ -3649,6 +3710,16 @@ the definitions (<code>version.definitions_diff</code>). From the command line:<
 <td><code>person_id</code></td>
 </tr>
 <tr>
+<td><code>{from: parent.row_id}</code></td>
+<td>On a child entity: the id of the row built from its parent mention (see <a href="#rows-from-child-mentions">Rows from child mentions</a>)</td>
+<td><code>65537</code></td>
+</tr>
+<tr>
+<td><code>{from: ancestor.row_id}</code></td>
+<td>On a child entity: the id of the row of its nearest ancestor with an <code>omop</code> block (see <a href="#deeper-hierarchies">Deeper hierarchies</a>)</td>
+<td><code>65537</code></td>
+</tr>
+<tr>
 <td><code>{value: &lt;constant&gt;}</code></td>
 <td>A fixed value</td>
 <td><code>32858</code></td>
@@ -3720,8 +3791,9 @@ else the note date:</p>
 </tbody>
 </table>
 <p>The table's id column (<code>measurement_id</code>, <code>observation_id</code>) is generated, numbered from
-<code>id_start</code> (default 1). Only top-level entities can have an <code>omop</code> block; a child's text
-is used from its parent with <code>from: child.&lt;key&gt;</code>.</p>
+<code>id_start</code> (default 1). A child's text is used from its parent with
+<code>from: child.&lt;key&gt;</code>; a child can also have an <code>omop</code> block of its own (see
+<a href="#rows-from-child-mentions">Rows from child mentions</a>).</p>
 <h3 id="fixed-codes-standard-concepts-and-domains">Fixed codes, standard concepts and domains</h3>
 <p>Write codes as <code>VOCABULARY:code</code>, as they appear in the vocabulary, rather than as
 concept ids, so the file stays readable. They are looked up when the builder is
@@ -3769,38 +3841,226 @@ uses a <code>map</code> source:</p>
 How to choose between them, review their choices, and keep their results across runs
 is in <a href="../coding_text/">Coding extracted text</a>.</p>
 <hr>
+<h2 id="rows-from-child-mentions">Rows from child mentions</h2>
+<p>Some details are rows of their own in the CDM, linked to the row they describe: the
+side of a cancer is an <code>observation</code> of its <code>condition_occurrence</code>, a tumour marker a
+<code>measurement</code> of it. Extract them as children of the main mention, and give the child
+an <code>omop</code> block too. Each child mention then becomes a row of its own table, built
+next to its parent's row, and <code>{from: parent.row_id}</code> gives the id of the parent's row.
+In CDM 5.4, <code>observation</code> and <code>measurement</code> store it in their event columns:</p>
+<table>
+<thead>
+<tr>
+<th>Table</th>
+<th>Id of the linked row</th>
+<th>Which field that id is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>observation</code></td>
+<td><code>observation_event_id</code></td>
+<td><code>obs_event_field_concept_id</code></td>
+</tr>
+<tr>
+<td><code>measurement</code></td>
+<td><code>measurement_event_id</code></td>
+<td><code>meas_event_field_concept_id</code></td>
+</tr>
+</tbody>
+</table>
+<p>The field is a concept of the CDM vocabulary named after the parent's primary key:</p>
+<table>
+<thead>
+<tr>
+<th>Parent table</th>
+<th>Field concept (CDM 5.x)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>condition_occurrence</code></td>
+<td><code>1147127</code> <em>condition_occurrence.condition_occurrence_id</em></td>
+</tr>
+<tr>
+<td><code>drug_exposure</code></td>
+<td><code>1147094</code> <em>drug_exposure.drug_exposure_id</em></td>
+</tr>
+<tr>
+<td><code>device_exposure</code></td>
+<td><code>1147115</code> <em>device_exposure.device_exposure_id</em></td>
+</tr>
+<tr>
+<td><code>measurement</code></td>
+<td><code>1147138</code> <em>measurement.measurement_id</em></td>
+</tr>
+<tr>
+<td><code>observation</code></td>
+<td><code>1147165</code> <em>observation.observation_id</em></td>
+</tr>
+</tbody>
+</table>
+<p>The laterality of a cancer diagnosis:</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Cancer diagnosis</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cancer_diagnosis</span>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span><span class="nt">definition</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">A diagnosis of cancer, e.g. "breast carcinoma".</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="nt">omop</span><span class="p">:</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">    </span><span class="nt">table</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">condition_occurrence</span>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">    </span><span class="nt">fields</span><span class="p">:</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="w">      </span><span class="nt">person_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">context.person_id</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="w">      </span><span class="nt">condition_concept_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">text</span><span class="p p-Indicator">,</span><span class="nt"> map</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}}</span>
+</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="w">      </span><span class="nt">condition_start_date</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">context.note_date</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="w">      </span><span class="nt">condition_type_concept_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">32858</span><span class="p p-Indicator">}</span><span class="w">               </span><span class="c1"># NLP</span>
+</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="w">      </span><span class="nt">condition_source_value</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">text</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-12"><a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>
+</span><span id="__span-13-13"><a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Cancer laterality</span>
+</span><span id="__span-13-14"><a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="w">  </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cancer_laterality</span>
+</span><span id="__span-13-15"><a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="w">  </span><span class="nt">definition</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">The side of the body of a cancer, e.g. "left breast" or "bilateral".</span>
+</span><span id="__span-13-16"><a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="w">  </span><span class="nt">has_parent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-13-17"><a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a><span class="w">  </span><span class="nt">parent_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cancer_diagnosis</span>
+</span><span id="__span-13-18"><a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a><span class="w">  </span><span class="nt">attributes</span><span class="p">:</span>
+</span><span id="__span-13-19"><a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">laterality</span>
+</span><span id="__span-13-20"><a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a><span class="w">      </span><span class="nt">description</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">The side of the cancer.</span>
+</span><span id="__span-13-21"><a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a><span class="w">      </span><span class="nt">required</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-13-22"><a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a><span class="w">      </span><span class="nt">labels</span><span class="p">:</span>
+</span><span id="__span-13-23"><a id="__codelineno-13-23" name="__codelineno-13-23" href="#__codelineno-13-23"></a><span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">left</span><span class="p p-Indicator">,</span><span class="nt"> description</span><span class="p">:</span><span class="w"> </span><span class="nv">Left side.</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-24"><a id="__codelineno-13-24" name="__codelineno-13-24" href="#__codelineno-13-24"></a><span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">right</span><span class="p p-Indicator">,</span><span class="nt"> description</span><span class="p">:</span><span class="w"> </span><span class="nv">Right side.</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-25"><a id="__codelineno-13-25" name="__codelineno-13-25" href="#__codelineno-13-25"></a><span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">bilateral</span><span class="p p-Indicator">,</span><span class="nt"> description</span><span class="p">:</span><span class="w"> </span><span class="nv">Both sides.</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-26"><a id="__codelineno-13-26" name="__codelineno-13-26" href="#__codelineno-13-26"></a><span class="w">  </span><span class="nt">omop</span><span class="p">:</span>
+</span><span id="__span-13-27"><a id="__codelineno-13-27" name="__codelineno-13-27" href="#__codelineno-13-27"></a><span class="w">    </span><span class="nt">table</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">observation</span>
+</span><span id="__span-13-28"><a id="__codelineno-13-28" name="__codelineno-13-28" href="#__codelineno-13-28"></a><span class="w">    </span><span class="nt">fields</span><span class="p">:</span>
+</span><span id="__span-13-29"><a id="__codelineno-13-29" name="__codelineno-13-29" href="#__codelineno-13-29"></a><span class="w">      </span><span class="nt">person_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">context.person_id</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-30"><a id="__codelineno-13-30" name="__codelineno-13-30" href="#__codelineno-13-30"></a><span class="w">      </span><span class="nt">observation_concept_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">concept</span><span class="p">:</span><span class="w"> </span><span class="s">"SNOMED:182353008"</span><span class="p p-Indicator">}</span><span class="w">   </span><span class="c1"># Side</span>
+</span><span id="__span-13-31"><a id="__codelineno-13-31" name="__codelineno-13-31" href="#__codelineno-13-31"></a><span class="w">      </span><span class="nt">observation_date</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">context.note_date</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-32"><a id="__codelineno-13-32" name="__codelineno-13-32" href="#__codelineno-13-32"></a><span class="w">      </span><span class="nt">observation_type_concept_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">32858</span><span class="p p-Indicator">}</span><span class="w">             </span><span class="c1"># NLP</span>
+</span><span id="__span-13-33"><a id="__codelineno-13-33" name="__codelineno-13-33" href="#__codelineno-13-33"></a><span class="w">      </span><span class="nt">value_as_concept_id</span><span class="p">:</span>
+</span><span id="__span-13-34"><a id="__codelineno-13-34" name="__codelineno-13-34" href="#__codelineno-13-34"></a><span class="w">        </span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">attribute.laterality</span>
+</span><span id="__span-13-35"><a id="__codelineno-13-35" name="__codelineno-13-35" href="#__codelineno-13-35"></a><span class="w">        </span><span class="nt">concepts</span><span class="p">:</span>
+</span><span id="__span-13-36"><a id="__codelineno-13-36" name="__codelineno-13-36" href="#__codelineno-13-36"></a><span class="w">          </span><span class="nt">left</span><span class="p">:</span><span class="w"> </span><span class="s">"SNOMED:7771000"</span>
+</span><span id="__span-13-37"><a id="__codelineno-13-37" name="__codelineno-13-37" href="#__codelineno-13-37"></a><span class="w">          </span><span class="nt">right</span><span class="p">:</span><span class="w"> </span><span class="s">"SNOMED:24028007"</span>
+</span><span id="__span-13-38"><a id="__codelineno-13-38" name="__codelineno-13-38" href="#__codelineno-13-38"></a><span class="w">          </span><span class="nt">bilateral</span><span class="p">:</span><span class="w"> </span><span class="s">"SNOMED:51440002"</span>
+</span><span id="__span-13-39"><a id="__codelineno-13-39" name="__codelineno-13-39" href="#__codelineno-13-39"></a><span class="w">      </span><span class="nt">value_source_value</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">text</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-40"><a id="__codelineno-13-40" name="__codelineno-13-40" href="#__codelineno-13-40"></a><span class="w">      </span><span class="nt">observation_event_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">parent.row_id</span><span class="p p-Indicator">}</span>
+</span><span id="__span-13-41"><a id="__codelineno-13-41" name="__codelineno-13-41" href="#__codelineno-13-41"></a><span class="w">      </span><span class="nt">obs_event_field_concept_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">1147127</span><span class="p p-Indicator">}</span><span class="w">            </span><span class="c1"># condition_occurrence.condition_occurrence_id</span>
+</span></code></pre></div>
+<p>"Breast carcinoma on the left" gives a <code>condition_occurrence</code> row and an <code>observation</code>
+row whose <code>observation_event_id</code> is that row's <code>condition_occurrence_id</code>:</p>
+<table>
+<thead>
+<tr>
+<th>condition_occurrence_id</th>
+<th>condition_source_value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Breast carcinoma</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>observation_id</th>
+<th>observation_concept_id</th>
+<th>value_as_concept_id</th>
+<th>observation_event_id</th>
+<th>obs_event_field_concept_id</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>4112563 <em>Side</em></td>
+<td>4300877 <em>Left</em></td>
+<td>1</td>
+<td>1147127</td>
+</tr>
+</tbody>
+</table>
+<p>When a note has two cancers, each side points at its own diagnosis.</p>
+<ul>
+<li><strong>One row per child mention and parent.</strong> A child mention with two parents, e.g. one
+  side for two tumours, gets a row under each, linked to each parent's row.</li>
+<li><strong>Row ids.</strong> Parents' rows are built before their children's, so the link is the
+  id the parent's row actually gets, with <code>row_ids="sequential"</code> or <code>"note"</code>. With
+  note row ids, top-level mentions keep their numbers (<code>n</code> = 1 for the first) and
+  child mentions are numbered after them, so adding a child's <code>omop</code> block changes no
+  existing id.</li>
+<li><strong>Checked when loaded.</strong> <code>parent.row_id</code> needs a child entity whose parent has an
+  <code>omop</code> block. A link in <code>observation_event_id</code> or <code>measurement_event_id</code> needs its
+  field column, and a field concept of another table, or the CDM 6.0 concept of the
+  right one (<code>1147663</code> for <code>condition_occurrence</code>), fails. Other field concepts are
+  checked by name in the vocabulary when the builder is created.</li>
+<li><strong>Provenance.</strong> A child's row points at the child's own words (<code>_entity_id</code>,
+  <code>_text</code>, <code>_start</code>, <code>_end</code>). Its issues and coded texts carry its own row id, and a
+  coded child text is given its parent's text as context.</li>
+<li>The parent can still read the child with <code>from: child.&lt;key&gt;</code>, e.g. to put a
+  pre-coordinated concept in the condition row as well.</li>
+</ul>
+<h3 id="deeper-hierarchies">Deeper hierarchies</h3>
+<p>A child's <code>omop</code> block works at any depth, and <code>parent.row_id</code> is always the row of
+the <strong>immediate</strong> parent: a grandchild with its own row can link to its parent's row,
+itself a child's row. When the parent has no row, use <code>{from: ancestor.row_id}</code>: the
+row of the nearest ancestor entity that has an <code>omop</code> block. Receptor results measured
+on a tumour focus, linked to the diagnosis:</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Cancer lesion</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cancer_lesion</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">  </span><span class="nt">definition</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">A tumour focus or tested specimen of a cancer, e.g. "left breast lesion".</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">  </span><span class="nt">has_parent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">  </span><span class="nt">parent_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cancer_diagnosis</span><span class="w">          </span><span class="c1"># no omop block: the lesion has no row</span>
+</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>
+</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Cancer biomarker</span>
+</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="w">  </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cancer_biomarker</span>
+</span><span id="__span-14-9"><a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="w">  </span><span class="nt">definition</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">A receptor result of a lesion, e.g. "ER positive".</span>
+</span><span id="__span-14-10"><a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="w">  </span><span class="nt">has_parent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-14-11"><a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="w">  </span><span class="nt">parent_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cancer_lesion</span>
+</span><span id="__span-14-12"><a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a><span class="w">  </span><span class="nt">attributes</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">...</span><span class="p p-Indicator">]</span>
+</span><span id="__span-14-13"><a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a><span class="w">  </span><span class="nt">omop</span><span class="p">:</span>
+</span><span id="__span-14-14"><a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a><span class="w">    </span><span class="nt">table</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">measurement</span>
+</span><span id="__span-14-15"><a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a><span class="w">    </span><span class="nt">fields</span><span class="p">:</span>
+</span><span id="__span-14-16"><a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a><span class="w">      </span><span class="l l-Scalar l-Scalar-Plain">...</span>
+</span><span id="__span-14-17"><a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a><span class="w">      </span><span class="l l-Scalar l-Scalar-Plain">measurement_event_id</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">from</span><span class="p">:</span><span class="w"> </span><span class="nv">ancestor.row_id</span><span class="p p-Indicator">}</span><span class="w">         </span><span class="c1"># the cancer_diagnosis row</span>
+</span><span id="__span-14-18"><a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a><span class="w">      </span><span class="nt">meas_event_field_concept_id</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="nv">1147127</span><span class="p p-Indicator">}</span><span class="w">         </span><span class="c1"># condition_occurrence.condition_occurrence_id</span>
+</span></code></pre></div>
+<p>Which entity an <code>ancestor.row_id</code> reads is known from the definitions, so the checks
+are the same as for <code>parent.row_id</code>: some ancestor must have an <code>omop</code> block, and the
+field concept must name that ancestor's table. <code>parent.row_id</code> under a parent without
+a row fails and suggests <code>ancestor.row_id</code>.</p>
+<hr>
 <h2 id="the-observation-table">The observation table</h2>
 <p>The <code>observation</code> table holds facts that are not measurements, conditions, procedures,
 drugs or devices: smoking, family history, social and lifestyle facts. Each row pairs
 an <code>observation_concept_id</code> (what was observed) with a value: a concept, a number, a
 text or a date.</p>
 <p>Several definitions can run together, so each note is sent to the model only once:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
-</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
-</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
-</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>
-</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
-</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
-</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a>
-</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
-</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>    <span class="p">[</span><span class="s2">"smoking_status"</span><span class="p">,</span> <span class="s2">"family_history"</span><span class="p">,</span> <span class="s2">"medical_history"</span><span class="p">],</span>  <span class="c1"># names, YAML paths, or both</span>
-</span><span id="__span-13-12"><a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
-</span><span id="__span-13-13"><a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># family_history and medical_history code conditions with it</span>
-</span><span id="__span-13-14"><a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="p">)</span>
-</span><span id="__span-13-15"><a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
-</span><span id="__span-13-16"><a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
-</span><span id="__span-13-17"><a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
-</span><span id="__span-13-18"><a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a>            <span class="s2">"Former smoker, 30 pack-years. Mother had breast cancer at 45. "</span>
-</span><span id="__span-13-19"><a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a>            <span class="s2">"History of appendicitis."</span>
-</span><span id="__span-13-20"><a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a>        <span class="p">),</span>
-</span><span id="__span-13-21"><a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>
-</span><span id="__span-13-22"><a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
-</span><span id="__span-13-23"><a id="__codelineno-13-23" name="__codelineno-13-23" href="#__codelineno-13-23"></a>    <span class="p">),</span>
-</span><span id="__span-13-24"><a id="__codelineno-13-24" name="__codelineno-13-24" href="#__codelineno-13-24"></a><span class="p">]</span>
-</span><span id="__span-13-25"><a id="__codelineno-13-25" name="__codelineno-13-25" href="#__codelineno-13-25"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
-</span><span id="__span-13-26"><a id="__codelineno-13-26" name="__codelineno-13-26" href="#__codelineno-13-26"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"observation"</span><span class="p">]</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>
+</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
+</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
+</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
+</span><span id="__span-15-6"><a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>
+</span><span id="__span-15-7"><a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
+</span><span id="__span-15-8"><a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
+</span><span id="__span-15-9"><a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>
+</span><span id="__span-15-10"><a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
+</span><span id="__span-15-11"><a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>    <span class="p">[</span><span class="s2">"smoking_status"</span><span class="p">,</span> <span class="s2">"family_history"</span><span class="p">,</span> <span class="s2">"medical_history"</span><span class="p">],</span>  <span class="c1"># names, YAML paths, or both</span>
+</span><span id="__span-15-12"><a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
+</span><span id="__span-15-13"><a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># family_history and medical_history code conditions with it</span>
+</span><span id="__span-15-14"><a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a><span class="p">)</span>
+</span><span id="__span-15-15"><a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
+</span><span id="__span-15-16"><a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
+</span><span id="__span-15-17"><a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
+</span><span id="__span-15-18"><a id="__codelineno-15-18" name="__codelineno-15-18" href="#__codelineno-15-18"></a>            <span class="s2">"Former smoker, 30 pack-years. Mother had breast cancer at 45. "</span>
+</span><span id="__span-15-19"><a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a>            <span class="s2">"History of appendicitis."</span>
+</span><span id="__span-15-20"><a id="__codelineno-15-20" name="__codelineno-15-20" href="#__codelineno-15-20"></a>        <span class="p">),</span>
+</span><span id="__span-15-21"><a id="__codelineno-15-21" name="__codelineno-15-21" href="#__codelineno-15-21"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>
+</span><span id="__span-15-22"><a id="__codelineno-15-22" name="__codelineno-15-22" href="#__codelineno-15-22"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
+</span><span id="__span-15-23"><a id="__codelineno-15-23" name="__codelineno-15-23" href="#__codelineno-15-23"></a>    <span class="p">),</span>
+</span><span id="__span-15-24"><a id="__codelineno-15-24" name="__codelineno-15-24" href="#__codelineno-15-24"></a><span class="p">]</span>
+</span><span id="__span-15-25"><a id="__codelineno-15-25" name="__codelineno-15-25" href="#__codelineno-15-25"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
+</span><span id="__span-15-26"><a id="__codelineno-15-26" name="__codelineno-15-26" href="#__codelineno-15-26"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"observation"</span><span class="p">]</span>
 </span></code></pre></div>
 <p>A typical result (concept names added in italics):</p>
 <table>
@@ -3898,42 +4158,42 @@ accepts any domain: for family history it holds a condition.</p>
 </div>
 <p>When you combine definitions, every entity key must be unique. A clash fails with a
 message naming the files:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>Entity keys must be unique across the combined definitions, since the model's output is matched to definitions by key:
-</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>  - key 'smoking_status' is defined in predefined 'smoking_status' and definitions/alcohol_use.yaml
-</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>List each file once, and rename keys that clash in your own files.
+<div class="language-text highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Entity keys must be unique across the combined definitions, since the model's output is matched to definitions by key:
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>  - key 'smoking_status' is defined in predefined 'smoking_status' and definitions/alcohol_use.yaml
+</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>List each file once, and rename keys that clash in your own files.
 </span></code></pre></div>
 <hr>
 <h2 id="the-condition_occurrence-table">The condition_occurrence table</h2>
 <p>The <code>condition_occurrence</code> table holds the patient's diagnoses, problems, signs and
 symptoms. Each row is one mention of a condition, with its standard concept, its dates
 and a status.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
-</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>
-</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
-</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
-</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
-</span><span id="__span-15-6"><a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>
-</span><span id="__span-15-7"><a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
-</span><span id="__span-15-8"><a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
-</span><span id="__span-15-9"><a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>
-</span><span id="__span-15-10"><a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
-</span><span id="__span-15-11"><a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>    <span class="s2">"condition_occurrence"</span><span class="p">,</span>
-</span><span id="__span-15-12"><a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
-</span><span id="__span-15-13"><a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># codes condition names</span>
-</span><span id="__span-15-14"><a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a><span class="p">)</span>
-</span><span id="__span-15-15"><a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
-</span><span id="__span-15-16"><a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
-</span><span id="__span-15-17"><a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
-</span><span id="__span-15-18"><a id="__codelineno-15-18" name="__codelineno-15-18" href="#__codelineno-15-18"></a>            <span class="s2">"Type 2 diabetes since 2019. Probable community-acquired pneumonia. "</span>
-</span><span id="__span-15-19"><a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a>            <span class="s2">"History of appendicitis. Rule out PE. Denies chest pain. "</span>
-</span><span id="__span-15-20"><a id="__codelineno-15-20" name="__codelineno-15-20" href="#__codelineno-15-20"></a>            <span class="s2">"Mother had breast cancer."</span>
-</span><span id="__span-15-21"><a id="__codelineno-15-21" name="__codelineno-15-21" href="#__codelineno-15-21"></a>        <span class="p">),</span>
-</span><span id="__span-15-22"><a id="__codelineno-15-22" name="__codelineno-15-22" href="#__codelineno-15-22"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>
-</span><span id="__span-15-23"><a id="__codelineno-15-23" name="__codelineno-15-23" href="#__codelineno-15-23"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
-</span><span id="__span-15-24"><a id="__codelineno-15-24" name="__codelineno-15-24" href="#__codelineno-15-24"></a>    <span class="p">),</span>
-</span><span id="__span-15-25"><a id="__codelineno-15-25" name="__codelineno-15-25" href="#__codelineno-15-25"></a><span class="p">]</span>
-</span><span id="__span-15-26"><a id="__codelineno-15-26" name="__codelineno-15-26" href="#__codelineno-15-26"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
-</span><span id="__span-15-27"><a id="__codelineno-15-27" name="__codelineno-15-27" href="#__codelineno-15-27"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"condition_occurrence"</span><span class="p">]</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>
+</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
+</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
+</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
+</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>
+</span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
+</span><span id="__span-17-8"><a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
+</span><span id="__span-17-9"><a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>
+</span><span id="__span-17-10"><a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
+</span><span id="__span-17-11"><a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>    <span class="s2">"condition_occurrence"</span><span class="p">,</span>
+</span><span id="__span-17-12"><a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
+</span><span id="__span-17-13"><a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># codes condition names</span>
+</span><span id="__span-17-14"><a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="p">)</span>
+</span><span id="__span-17-15"><a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
+</span><span id="__span-17-16"><a id="__codelineno-17-16" name="__codelineno-17-16" href="#__codelineno-17-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
+</span><span id="__span-17-17"><a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
+</span><span id="__span-17-18"><a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a>            <span class="s2">"Type 2 diabetes since 2019. Probable community-acquired pneumonia. "</span>
+</span><span id="__span-17-19"><a id="__codelineno-17-19" name="__codelineno-17-19" href="#__codelineno-17-19"></a>            <span class="s2">"History of appendicitis. Rule out PE. Denies chest pain. "</span>
+</span><span id="__span-17-20"><a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a>            <span class="s2">"Mother had breast cancer."</span>
+</span><span id="__span-17-21"><a id="__codelineno-17-21" name="__codelineno-17-21" href="#__codelineno-17-21"></a>        <span class="p">),</span>
+</span><span id="__span-17-22"><a id="__codelineno-17-22" name="__codelineno-17-22" href="#__codelineno-17-22"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>
+</span><span id="__span-17-23"><a id="__codelineno-17-23" name="__codelineno-17-23" href="#__codelineno-17-23"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
+</span><span id="__span-17-24"><a id="__codelineno-17-24" name="__codelineno-17-24" href="#__codelineno-17-24"></a>    <span class="p">),</span>
+</span><span id="__span-17-25"><a id="__codelineno-17-25" name="__codelineno-17-25" href="#__codelineno-17-25"></a><span class="p">]</span>
+</span><span id="__span-17-26"><a id="__codelineno-17-26" name="__codelineno-17-26" href="#__codelineno-17-26"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
+</span><span id="__span-17-27"><a id="__codelineno-17-27" name="__codelineno-17-27" href="#__codelineno-17-27"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"condition_occurrence"</span><span class="p">]</span>
 </span></code></pre></div>
 <p>A run with <code>gpt-5-mini</code> gave two rows (concept names added in italics):</p>
 <table>
@@ -4054,36 +4314,36 @@ medicines, vaccines and biologics. Each row is one mention of a drug, with its s
 concept, its dates, the route and the dosing instructions. The predefined definition
 follows the <a href="https://ohdsi.github.io/CommonDataModel/cdm55.html#drug_exposure">CDM conventions for this table</a>
 and the <a href="https://ohdsi.github.io/Themis/drug_exposure.html">THEMIS conventions for drug_exposure</a>.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
-</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>
-</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
-</span><span id="__span-16-4"><a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
-</span><span id="__span-16-5"><a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
-</span><span id="__span-16-6"><a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>
-</span><span id="__span-16-7"><a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
-</span><span id="__span-16-8"><a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
-</span><span id="__span-16-9"><a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>
-</span><span id="__span-16-10"><a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
-</span><span id="__span-16-11"><a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a>    <span class="s2">"drug_exposure"</span><span class="p">,</span>
-</span><span id="__span-16-12"><a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
-</span><span id="__span-16-13"><a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># codes drug names</span>
-</span><span id="__span-16-14"><a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="p">)</span>
-</span><span id="__span-16-15"><a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
-</span><span id="__span-16-16"><a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
-</span><span id="__span-16-17"><a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
-</span><span id="__span-16-18"><a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a>            <span class="s2">"Home meds: lisinopril 10 mg PO daily since 2020, metformin 500 mg tablet BID.</span><span class="se">\n</span><span class="s2">"</span>
-</span><span id="__span-16-19"><a id="__codelineno-16-19" name="__codelineno-16-19" href="#__codelineno-16-19"></a>            <span class="s2">"Ceftriaxone 1 g IV given in the ED.</span><span class="se">\n</span><span class="s2">"</span>
-</span><span id="__span-16-20"><a id="__codelineno-16-20" name="__codelineno-16-20" href="#__codelineno-16-20"></a>            <span class="s2">"Plan: start amoxicillin 875 mg PO BID for 7 days. Consider a statin.</span><span class="se">\n</span><span class="s2">"</span>
-</span><span id="__span-16-21"><a id="__codelineno-16-21" name="__codelineno-16-21" href="#__codelineno-16-21"></a>            <span class="s2">"Allergic to penicillin. Not on anticoagulation."</span>
-</span><span id="__span-16-22"><a id="__codelineno-16-22" name="__codelineno-16-22" href="#__codelineno-16-22"></a>        <span class="p">),</span>
-</span><span id="__span-16-23"><a id="__codelineno-16-23" name="__codelineno-16-23" href="#__codelineno-16-23"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">30</span><span class="p">,</span>
-</span><span id="__span-16-24"><a id="__codelineno-16-24" name="__codelineno-16-24" href="#__codelineno-16-24"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
-</span><span id="__span-16-25"><a id="__codelineno-16-25" name="__codelineno-16-25" href="#__codelineno-16-25"></a>        <span class="n">visit_occurrence_id</span><span class="o">=</span><span class="mi">900</span><span class="p">,</span>
-</span><span id="__span-16-26"><a id="__codelineno-16-26" name="__codelineno-16-26" href="#__codelineno-16-26"></a>        <span class="n">provider_id</span><span class="o">=</span><span class="mi">12</span><span class="p">,</span>
-</span><span id="__span-16-27"><a id="__codelineno-16-27" name="__codelineno-16-27" href="#__codelineno-16-27"></a>    <span class="p">),</span>
-</span><span id="__span-16-28"><a id="__codelineno-16-28" name="__codelineno-16-28" href="#__codelineno-16-28"></a><span class="p">]</span>
-</span><span id="__span-16-29"><a id="__codelineno-16-29" name="__codelineno-16-29" href="#__codelineno-16-29"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
-</span><span id="__span-16-30"><a id="__codelineno-16-30" name="__codelineno-16-30" href="#__codelineno-16-30"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"drug_exposure"</span><span class="p">]</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>
+</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
+</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
+</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
+</span><span id="__span-18-6"><a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>
+</span><span id="__span-18-7"><a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
+</span><span id="__span-18-8"><a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
+</span><span id="__span-18-9"><a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>
+</span><span id="__span-18-10"><a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
+</span><span id="__span-18-11"><a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a>    <span class="s2">"drug_exposure"</span><span class="p">,</span>
+</span><span id="__span-18-12"><a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
+</span><span id="__span-18-13"><a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># codes drug names</span>
+</span><span id="__span-18-14"><a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a><span class="p">)</span>
+</span><span id="__span-18-15"><a id="__codelineno-18-15" name="__codelineno-18-15" href="#__codelineno-18-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
+</span><span id="__span-18-16"><a id="__codelineno-18-16" name="__codelineno-18-16" href="#__codelineno-18-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
+</span><span id="__span-18-17"><a id="__codelineno-18-17" name="__codelineno-18-17" href="#__codelineno-18-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
+</span><span id="__span-18-18"><a id="__codelineno-18-18" name="__codelineno-18-18" href="#__codelineno-18-18"></a>            <span class="s2">"Home meds: lisinopril 10 mg PO daily since 2020, metformin 500 mg tablet BID.</span><span class="se">\n</span><span class="s2">"</span>
+</span><span id="__span-18-19"><a id="__codelineno-18-19" name="__codelineno-18-19" href="#__codelineno-18-19"></a>            <span class="s2">"Ceftriaxone 1 g IV given in the ED.</span><span class="se">\n</span><span class="s2">"</span>
+</span><span id="__span-18-20"><a id="__codelineno-18-20" name="__codelineno-18-20" href="#__codelineno-18-20"></a>            <span class="s2">"Plan: start amoxicillin 875 mg PO BID for 7 days. Consider a statin.</span><span class="se">\n</span><span class="s2">"</span>
+</span><span id="__span-18-21"><a id="__codelineno-18-21" name="__codelineno-18-21" href="#__codelineno-18-21"></a>            <span class="s2">"Allergic to penicillin. Not on anticoagulation."</span>
+</span><span id="__span-18-22"><a id="__codelineno-18-22" name="__codelineno-18-22" href="#__codelineno-18-22"></a>        <span class="p">),</span>
+</span><span id="__span-18-23"><a id="__codelineno-18-23" name="__codelineno-18-23" href="#__codelineno-18-23"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">30</span><span class="p">,</span>
+</span><span id="__span-18-24"><a id="__codelineno-18-24" name="__codelineno-18-24" href="#__codelineno-18-24"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
+</span><span id="__span-18-25"><a id="__codelineno-18-25" name="__codelineno-18-25" href="#__codelineno-18-25"></a>        <span class="n">visit_occurrence_id</span><span class="o">=</span><span class="mi">900</span><span class="p">,</span>
+</span><span id="__span-18-26"><a id="__codelineno-18-26" name="__codelineno-18-26" href="#__codelineno-18-26"></a>        <span class="n">provider_id</span><span class="o">=</span><span class="mi">12</span><span class="p">,</span>
+</span><span id="__span-18-27"><a id="__codelineno-18-27" name="__codelineno-18-27" href="#__codelineno-18-27"></a>    <span class="p">),</span>
+</span><span id="__span-18-28"><a id="__codelineno-18-28" name="__codelineno-18-28" href="#__codelineno-18-28"></a><span class="p">]</span>
+</span><span id="__span-18-29"><a id="__codelineno-18-29" name="__codelineno-18-29" href="#__codelineno-18-29"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
+</span><span id="__span-18-30"><a id="__codelineno-18-30" name="__codelineno-18-30" href="#__codelineno-18-30"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"drug_exposure"</span><span class="p">]</span>
 </span></code></pre></div>
 <p>A run with <code>gpt-5-mini</code> gave four rows (concept names added in italics; <code>drug_type_concept_id</code>
 is 32858 <em>NLP</em> in every row):</p>
@@ -4217,35 +4477,35 @@ of a device, with its standard concept, its dates and the number of devices. The
 predefined definition follows the
 <a href="https://ohdsi.github.io/CommonDataModel/cdm55.html#device_exposure">CDM conventions for this table</a>;
 THEMIS has no device conventions.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
-</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>
-</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
-</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
-</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
-</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>
-</span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
-</span><span id="__span-17-8"><a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
-</span><span id="__span-17-9"><a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>
-</span><span id="__span-17-10"><a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
-</span><span id="__span-17-11"><a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>    <span class="s2">"device_exposure"</span><span class="p">,</span>
-</span><span id="__span-17-12"><a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
-</span><span id="__span-17-13"><a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># codes device names</span>
-</span><span id="__span-17-14"><a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="p">)</span>
-</span><span id="__span-17-15"><a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
-</span><span id="__span-17-16"><a id="__codelineno-17-16" name="__codelineno-17-16" href="#__codelineno-17-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
-</span><span id="__span-17-17"><a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
-</span><span id="__span-17-18"><a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a>            <span class="s2">"s/p PCI with 2 drug-eluting stents in 2021. Dual-chamber pacemaker since 2019.</span><span class="se">\n</span><span class="s2">"</span>
-</span><span id="__span-17-19"><a id="__codelineno-17-19" name="__codelineno-17-19" href="#__codelineno-17-19"></a>            <span class="s2">"Foley catheter inserted today for retention. Walks with crutches.</span><span class="se">\n</span><span class="s2">"</span>
-</span><span id="__span-17-20"><a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a>            <span class="s2">"No indwelling lines. Candidate for ICD. Nicotine patch 21 mg daily."</span>
-</span><span id="__span-17-21"><a id="__codelineno-17-21" name="__codelineno-17-21" href="#__codelineno-17-21"></a>        <span class="p">),</span>
-</span><span id="__span-17-22"><a id="__codelineno-17-22" name="__codelineno-17-22" href="#__codelineno-17-22"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">40</span><span class="p">,</span>
-</span><span id="__span-17-23"><a id="__codelineno-17-23" name="__codelineno-17-23" href="#__codelineno-17-23"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
-</span><span id="__span-17-24"><a id="__codelineno-17-24" name="__codelineno-17-24" href="#__codelineno-17-24"></a>        <span class="n">visit_occurrence_id</span><span class="o">=</span><span class="mi">950</span><span class="p">,</span>
-</span><span id="__span-17-25"><a id="__codelineno-17-25" name="__codelineno-17-25" href="#__codelineno-17-25"></a>        <span class="n">provider_id</span><span class="o">=</span><span class="mi">14</span><span class="p">,</span>
-</span><span id="__span-17-26"><a id="__codelineno-17-26" name="__codelineno-17-26" href="#__codelineno-17-26"></a>    <span class="p">),</span>
-</span><span id="__span-17-27"><a id="__codelineno-17-27" name="__codelineno-17-27" href="#__codelineno-17-27"></a><span class="p">]</span>
-</span><span id="__span-17-28"><a id="__codelineno-17-28" name="__codelineno-17-28" href="#__codelineno-17-28"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
-</span><span id="__span-17-29"><a id="__codelineno-17-29" name="__codelineno-17-29" href="#__codelineno-17-29"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"device_exposure"</span><span class="p">]</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>
+</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClinicalNote</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
+</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.selectors</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAILLMSelector</span>
+</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.terminology_mapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">TerminologyMapper</span>
+</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>
+</span><span id="__span-19-7"><a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">TerminologyMapper</span><span class="p">(</span><span class="n">retriever</span><span class="o">=</span><span class="s2">"text-embedding-3-small"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="n">OpenAILLMSelector</span><span class="p">(</span><span class="s2">"gpt-5-mini"</span><span class="p">))</span>
+</span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="n">mapper</span><span class="o">.</span><span class="n">retriever</span><span class="o">.</span><span class="n">top_k</span> <span class="o">=</span> <span class="mi">30</span>
+</span><span id="__span-19-9"><a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>
+</span><span id="__span-19-10"><a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
+</span><span id="__span-19-11"><a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a>    <span class="s2">"device_exposure"</span><span class="p">,</span>
+</span><span id="__span-19-12"><a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
+</span><span id="__span-19-13"><a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">mapper</span><span class="p">,</span>  <span class="c1"># codes device names</span>
+</span><span id="__span-19-14"><a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a><span class="p">)</span>
+</span><span id="__span-19-15"><a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="n">notes</span> <span class="o">=</span> <span class="p">[</span>
+</span><span id="__span-19-16"><a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a>    <span class="n">ClinicalNote</span><span class="p">(</span>
+</span><span id="__span-19-17"><a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a>        <span class="n">text</span><span class="o">=</span><span class="p">(</span>
+</span><span id="__span-19-18"><a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a>            <span class="s2">"s/p PCI with 2 drug-eluting stents in 2021. Dual-chamber pacemaker since 2019.</span><span class="se">\n</span><span class="s2">"</span>
+</span><span id="__span-19-19"><a id="__codelineno-19-19" name="__codelineno-19-19" href="#__codelineno-19-19"></a>            <span class="s2">"Foley catheter inserted today for retention. Walks with crutches.</span><span class="se">\n</span><span class="s2">"</span>
+</span><span id="__span-19-20"><a id="__codelineno-19-20" name="__codelineno-19-20" href="#__codelineno-19-20"></a>            <span class="s2">"No indwelling lines. Candidate for ICD. Nicotine patch 21 mg daily."</span>
+</span><span id="__span-19-21"><a id="__codelineno-19-21" name="__codelineno-19-21" href="#__codelineno-19-21"></a>        <span class="p">),</span>
+</span><span id="__span-19-22"><a id="__codelineno-19-22" name="__codelineno-19-22" href="#__codelineno-19-22"></a>        <span class="n">person_id</span><span class="o">=</span><span class="mi">40</span><span class="p">,</span>
+</span><span id="__span-19-23"><a id="__codelineno-19-23" name="__codelineno-19-23" href="#__codelineno-19-23"></a>        <span class="n">note_date</span><span class="o">=</span><span class="s2">"2025-06-01"</span><span class="p">,</span>
+</span><span id="__span-19-24"><a id="__codelineno-19-24" name="__codelineno-19-24" href="#__codelineno-19-24"></a>        <span class="n">visit_occurrence_id</span><span class="o">=</span><span class="mi">950</span><span class="p">,</span>
+</span><span id="__span-19-25"><a id="__codelineno-19-25" name="__codelineno-19-25" href="#__codelineno-19-25"></a>        <span class="n">provider_id</span><span class="o">=</span><span class="mi">14</span><span class="p">,</span>
+</span><span id="__span-19-26"><a id="__codelineno-19-26" name="__codelineno-19-26" href="#__codelineno-19-26"></a>    <span class="p">),</span>
+</span><span id="__span-19-27"><a id="__codelineno-19-27" name="__codelineno-19-27" href="#__codelineno-19-27"></a><span class="p">]</span>
+</span><span id="__span-19-28"><a id="__codelineno-19-28" name="__codelineno-19-28" href="#__codelineno-19-28"></a><span class="n">tables</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">))</span>
+</span><span id="__span-19-29"><a id="__codelineno-19-29" name="__codelineno-19-29" href="#__codelineno-19-29"></a><span class="n">tables</span><span class="p">[</span><span class="s2">"device_exposure"</span><span class="p">]</span>
 </span></code></pre></div>
 <p>A run with <code>gpt-5-mini</code> gave four rows (concept names added in italics;
 <code>device_type_concept_id</code> is 32858 <em>NLP</em> in every row):</p>
@@ -4386,6 +4646,21 @@ notes in chunks, write Parquet files as they go, and resume where they stopped. 
 <td><code>Table 'measurement' has no column 'value_as_numbr'</code></td>
 <td>A typo in a column name</td>
 <td>Use the column names of the <a href="https://ohdsi.github.io/CommonDataModel/cdm55.html">CDM table</a></td>
+</tr>
+<tr>
+<td><code>'from: parent.row_id' needs a row for the parent, but 'cancer_diagnosis' has no 'omop' block</code></td>
+<td>A child links to its parent's row, but the parent makes none</td>
+<td>Add an <code>omop</code> block to the parent, link to a higher row with <code>from: ancestor.row_id</code>, or drop the link</td>
+</tr>
+<tr>
+<td><code>'observation_event_id' links to the parent's condition_occurrence row, so 'obs_event_field_concept_id' must say which field it is</code></td>
+<td>The field column of the link is missing</td>
+<td>Add the value the message gives, e.g. <code>{value: 1147127}</code></td>
+</tr>
+<tr>
+<td><code>1147663 is the CDM 6.0 concept of condition_occurrence.condition_occurrence_id</code></td>
+<td>A field concept of CDM 6.0</td>
+<td>Use the CDM 5.x concept the message gives</td>
 </tr>
 <tr>
 <td><code>'weight_val' is not a child entity of 'body_weight'</code></td>

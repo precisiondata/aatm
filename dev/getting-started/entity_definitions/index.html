@@ -3256,6 +3256,11 @@ mention</strong>: a start date of a condition, the dose of a drug, the unit of a
 <li>One child mention can have <strong>several parents</strong>, e.g. one date that applies to two
   conditions.</li>
 <li>Hierarchies can be <strong>any depth</strong> (drug → dose → unit), but not circular.</li>
+<li>For OMOP tables, a parent's <code>omop</code> block reads its children with
+  <code>from: child.&lt;key&gt;</code>. A child can also have an <code>omop</code> block of its own, for a row
+  linked to its parent's row, such as the laterality of a cancer as an <code>observation</code> of
+  its <code>condition_occurrence</code>. See
+  <a href="../omop_tables/#rows-from-child-mentions">Rows from child mentions</a>.</li>
 </ul>
 <hr>
 <h2 id="attributes-what-the-note-says-about-a-mention">Attributes: what the note says about a mention</h2>
