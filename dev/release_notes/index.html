@@ -2758,6 +2758,10 @@
   same model. <code>load_view("&lt;name&gt;")</code> opens a view from Python. <code>aatm init</code> and the
   default index are unchanged. See
   <a href="../getting-started/vocabulary_views/">Vocabulary views</a>.</li>
+<li><strong>Vocabulary views with PostgreSQL.</strong> A view copies its embeddings from an index in
+  PostgreSQL when there is no local one, and <code>--vector-db pgvector</code> keeps a view's index
+  there, in a table of its own. <code>aatm view delete &lt;name&gt;</code> deletes a view and its table.
+  See <a href="../getting-started/vocabulary_views/#views-in-postgresql">Views in PostgreSQL</a>.</li>
 <li><strong>Limits on the concept search tools, and notice of incomplete lists</strong>
   (<a href="https://github.com/precisiondata/aatm/issues/134">#134</a>). When a hierarchy or a
   lexical search finds more concepts than it returns, the agent is told

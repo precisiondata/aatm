@@ -1191,6 +1191,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#views-in-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Views in PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#delete-a-view" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Delete a view
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-manifest" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2549,6 +2571,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#views-in-postgresql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Views in PostgreSQL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#delete-a-view" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Delete a view
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-manifest" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2697,7 +2741,11 @@ command never asks a question. It fails if the view exists, unless you pass
 </tr>
 <tr>
 <td><code>embedding_model</code></td>
-<td>The embedding model of the index. By default, the one of the local index built last</td>
+<td>The embedding model of the index. By default, the one of the local index built last or, without one, of the PostgreSQL index if <code>AATM_VECTOR_DB=pgvector</code></td>
+</tr>
+<tr>
+<td><code>vector_db</code></td>
+<td>Where to keep the index: <code>local</code> (the default) or <code>pgvector</code>, see <a href="#views-in-postgresql">Views in PostgreSQL</a></td>
 </tr>
 </tbody>
 </table>
@@ -2759,17 +2807,68 @@ after Unicode normalization, ignoring case and repeated spaces.</p>
   concept in between shows that one was left out, but not which.</li>
 </ul>
 <h2 id="embeddings">Embeddings</h2>
-<p>Vectors are copied from the local index <code>aatm init</code> built with the same model, and only
-the names it lacks are embedded. Pass <code>--reuse-from</code> to copy from another local index,
-such as <code>.aatm/views/&lt;other&gt;/index</code>. An index is reused only if its precision is the one
-you ask for, and new names are embedded with its precision and prompts.</p>
+<p>Vectors are copied from the index <code>aatm init</code> built with the same model, and only the
+names it lacks are embedded. The local index is used if there is one. Otherwise, with
+<code>AATM_VECTOR_DB=pgvector</code>, it is the one in PostgreSQL, and the build stops if the server
+can't be reached.</p>
+<p><code>--reuse-from</code> chooses another index:</p>
+<table>
+<thead>
+<tr>
+<th><code>--reuse-from</code></th>
+<th>Copies from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.aatm/views/&lt;other&gt;</code></td>
+<td>Another view, wherever its index is</td>
+</tr>
+<tr>
+<td><code>pgvector</code></td>
+<td>The index <code>aatm init</code> built in PostgreSQL</td>
+</tr>
+<tr>
+<td>Any other folder</td>
+<td>The local index in it</td>
+</tr>
+</tbody>
+</table>
+<p>An index is only read, and is reused only if its precision is the one you ask for. New
+names are embedded with its precision and prompts.</p>
 <p>Without an index to copy from, every name is embedded, which costs money with an API
-model. Views are local ChromaDB databases, and embeddings can be copied only from one:
-indexes in Chroma Cloud, Pinecone or PostgreSQL are not read.</p>
+model. Indexes in Chroma Cloud or Pinecone are not read.</p>
+<h2 id="views-in-postgresql">Views in PostgreSQL</h2>
+<p>With <code>vector_db: pgvector</code> in the YAML file, or <code>--vector-db pgvector</code>, the index is a
+table in the PostgreSQL database of <code>AATM_PG_DSN</code> (see
+<a href="../env/#postgresql-with-pgvector">Environment variables</a>):</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>aatm<span class="w"> </span>view<span class="w"> </span>build<span class="w"> </span>views/benchmark.yaml<span class="w"> </span>--vector-db<span class="w"> </span>pgvector
+</span></code></pre></div>
+<p><code>omop.db</code> and <code>manifest.json</code> stay in the view's folder, and the manifest names the
+table. <code>load_view</code> opens it like any other view. <code>AATM_VECTOR_DB</code> doesn't decide where
+views go: they are local unless you ask.</p>
+<p>Every build makes a new table, which only ever gets the view's names. The table of a view
+that is replaced is deleted once the new one is complete.</p>
+<div class="admonition warning">
+<p class="admonition-title">The same login may read the full index</p>
+<p>The table of a view has nothing that was left out, but the index of <code>aatm init</code> can be
+in the same database, with every mapping. Whoever has the connection string can read
+it. If the system you evaluate has access to it, use a local view, or a separate
+database with its own login.</p>
+</div>
+<p>A build that is killed can leave its table behind. Its name has <code>_view_&lt;name&gt;_</code> in it,
+and no manifest names it.</p>
+<h2 id="delete-a-view">Delete a view</h2>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>aatm<span class="w"> </span>view<span class="w"> </span>delete<span class="w"> </span>benchmark
+</span></code></pre></div>
+<p>This deletes the folder and, for a view in PostgreSQL, its table. Deleting only the folder
+would leave the table. Add <code>--yes</code> to skip the question. From Python, use
+<code>delete_view("benchmark")</code>.</p>
 <h2 id="the-manifest">The manifest</h2>
 <p><code>manifest.json</code> records how the view was built: its settings, the versions of AATM and of
 the vocabularies, the embedding model, the number of rows, records, excluded concepts
-and hierarchy gaps, and the SHA-256 of each file. It gives only the <em>number</em> of excluded
+and hierarchy gaps, the PostgreSQL table if there is one, and the SHA-256 of each file.
+It gives only the <em>number</em> of excluded
 concepts and names, so keep the lists, outside the view, if you need them.</p>
 <p>The same inputs give the same record ids, row counts and database. To compare two
 builds, use <code>index.records_sha256</code> and the hash of <code>omop.db</code>. The other hashes of the

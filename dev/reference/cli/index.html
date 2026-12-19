@@ -1481,6 +1481,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#aatm-view-delete" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        aatm view delete
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2912,6 +2923,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#aatm-view-delete" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        aatm view delete
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3157,7 +3179,7 @@ version. For how to use the commands together, see the
 </tr>
 <tr>
 <td>Vocabulary views</td>
-<td><a href="#aatm-view-build"><code>aatm view build</code></a></td>
+<td><a href="#aatm-view-build"><code>aatm view build</code></a>, <a href="#aatm-view-delete"><code>aatm view delete</code></a></td>
 </tr>
 <tr>
 <td>Entity definitions</td>
@@ -3359,6 +3381,7 @@ schedulers can act on it.</p>
 <p><strong>Commands</strong>:</p>
 <ul>
 <li><code>build</code>: Build a vocabulary view from a YAML file,...</li>
+<li><code>delete</code>: Delete a vocabulary view, and its...</li>
 </ul>
 <h4 id="aatm-view-build"><code>aatm view build</code></h4>
 <p>Build a vocabulary view from a YAML file, without asking questions</p>
@@ -3373,14 +3396,29 @@ schedulers can act on it.</p>
 <ul>
 <li><code>--overwrite</code>: Replace the view if it exists.</li>
 <li><code>-e, --embedding-model TEXT</code>: Embedding model of the index. Overrides the YAML file; by default, the model of the local index built last.</li>
+<li><code>--vector-db TEXT</code>: Where to keep the index: 'local' or 'pgvector' (a new table in the database of AATM_PG_DSN). Overrides the YAML file; by default, local.</li>
 <li><code>--vocab-db PATH</code>: The vocabulary database to copy from.  [default: (.aatm/omop.db)]</li>
-<li><code>--reuse-from PATH</code>: Folder of a local index to copy embeddings from. By default, the one 'aatm init' built for the model.</li>
+<li><code>--reuse-from TEXT</code>: Index to copy embeddings from: the folder of a local index or of another view, or 'pgvector' for the one 'aatm init' built in PostgreSQL. By default, the one 'aatm init' built for the model.</li>
+<li><code>--help</code>: Show this message and exit.</li>
+</ul>
+<h4 id="aatm-view-delete"><code>aatm view delete</code></h4>
+<p>Delete a vocabulary view, and its PostgreSQL table</p>
+<p><strong>Usage</strong>:</p>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>view<span class="w"> </span>delete<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>NAME
+</span></code></pre></div>
+<p><strong>Arguments</strong>:</p>
+<ul>
+<li><code>NAME</code>: The view's name.  [required]</li>
+</ul>
+<p><strong>Options</strong>:</p>
+<ul>
+<li><code>-y, --yes</code>: Don't ask.</li>
 <li><code>--help</code>: Show this message and exit.</li>
 </ul>
 <h3 id="aatm-cache"><code>aatm cache</code></h3>
 <p>Inspect or clear the coding cache (.aatm/coding_cache.db)</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>cache<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>COMMAND<span class="w"> </span><span class="o">[</span>ARGS<span class="o">]</span>...
+<div class="language-console highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>cache<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>COMMAND<span class="w"> </span><span class="o">[</span>ARGS<span class="o">]</span>...
 </span></code></pre></div>
 <p><strong>Options</strong>:</p>
 <ul>
@@ -3394,7 +3432,7 @@ schedulers can act on it.</p>
 <h4 id="aatm-cache-info"><code>aatm cache info</code></h4>
 <p>Show the entries, size and coders of the cache</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>cache<span class="w"> </span>info<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>cache<span class="w"> </span>info<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
 </span></code></pre></div>
 <p><strong>Options</strong>:</p>
 <ul>
@@ -3404,7 +3442,7 @@ schedulers can act on it.</p>
 <h4 id="aatm-cache-clear"><code>aatm cache clear</code></h4>
 <p>Delete the cached results and shrink the file</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>cache<span class="w"> </span>clear<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>cache<span class="w"> </span>clear<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
 </span></code></pre></div>
 <p><strong>Options</strong>:</p>
 <ul>
@@ -3416,7 +3454,7 @@ schedulers can act on it.</p>
 <h3 id="aatm-omop"><code>aatm omop</code></h3>
 <p>Run, rebuild and inspect OMOP extraction runs</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>COMMAND<span class="w"> </span><span class="o">[</span>ARGS<span class="o">]</span>...
+<div class="language-console highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>COMMAND<span class="w"> </span><span class="o">[</span>ARGS<span class="o">]</span>...
 </span></code></pre></div>
 <p><strong>Options</strong>:</p>
 <ul>
@@ -3433,7 +3471,7 @@ schedulers can act on it.</p>
 <h4 id="aatm-omop-run"><code>aatm omop run</code></h4>
 <p>Extract notes into OMOP tables, in chunks, resuming where an earlier run stopped. Exit codes: 0 every note built, 2 some notes failed, 1 error, 130 stopped</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>run<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span><span class="o">[</span>SOURCE<span class="o">]</span><span class="w"> </span><span class="o">[</span>OUTPUT<span class="o">]</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>run<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span><span class="o">[</span>SOURCE<span class="o">]</span><span class="w"> </span><span class="o">[</span>OUTPUT<span class="o">]</span>
 </span></code></pre></div>
 <p><strong>Arguments</strong>:</p>
 <ul>
@@ -3476,7 +3514,7 @@ schedulers can act on it.</p>
 <h4 id="aatm-omop-rebuild"><code>aatm omop rebuild</code></h4>
 <p>Build the tables of a run again from its stored extraction results, with no extraction call (after changing the omop blocks or the coder). Options not given are those the run recorded in options.yaml</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>rebuild<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>OUTPUT
+<div class="language-console highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>rebuild<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>OUTPUT
 </span></code></pre></div>
 <p><strong>Arguments</strong>:</p>
 <ul>
@@ -3507,7 +3545,7 @@ schedulers can act on it.</p>
 <h4 id="aatm-omop-status"><code>aatm omop status</code></h4>
 <p>Notes built and failed, issues by reason, and the last summary</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>status<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>OUTPUT
+<div class="language-console highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>status<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>OUTPUT
 </span></code></pre></div>
 <p><strong>Arguments</strong>:</p>
 <ul>
@@ -3521,7 +3559,7 @@ schedulers can act on it.</p>
 <h4 id="aatm-omop-failures"><code>aatm omop failures</code></h4>
 <p>The notes that failed: stage, error and attempts</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>failures<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>OUTPUT
+<div class="language-console highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>failures<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>OUTPUT
 </span></code></pre></div>
 <p><strong>Arguments</strong>:</p>
 <ul>
@@ -3535,7 +3573,7 @@ schedulers can act on it.</p>
 <h4 id="aatm-omop-pilot"><code>aatm omop pilot</code></h4>
 <p>Read a pilot workspace: versioned runs on a fixed sample of notes (see aatm.omop.Pilot)</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>pilot<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>COMMAND<span class="w"> </span><span class="o">[</span>ARGS<span class="o">]</span>...
+<div class="language-console highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>pilot<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>COMMAND<span class="w"> </span><span class="o">[</span>ARGS<span class="o">]</span>...
 </span></code></pre></div>
 <p><strong>Options</strong>:</p>
 <ul>
@@ -3549,7 +3587,7 @@ schedulers can act on it.</p>
 <h5 id="aatm-omop-pilot-log"><code>aatm omop pilot log</code></h5>
 <p>List the versions and what changed in each</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>pilot<span class="w"> </span>log<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>pilot<span class="w"> </span>log<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
 </span></code></pre></div>
 <p><strong>Options</strong>:</p>
 <ul>
@@ -3560,7 +3598,7 @@ schedulers can act on it.</p>
 <h5 id="aatm-omop-pilot-compare"><code>aatm omop pilot compare</code></h5>
 <p>Compare two versions (by default the latest two)</p>
 <p><strong>Usage</strong>:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>pilot<span class="w"> </span>compare<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span><span class="o">[</span>A<span class="o">]</span><span class="w"> </span><span class="o">[</span>B<span class="o">]</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="gp">$ </span>aatm<span class="w"> </span>omop<span class="w"> </span>pilot<span class="w"> </span>compare<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span><span class="o">[</span>A<span class="o">]</span><span class="w"> </span><span class="o">[</span>B<span class="o">]</span>
 </span></code></pre></div>
 <p><strong>Arguments</strong>:</p>
 <ul>
