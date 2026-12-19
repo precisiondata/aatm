@@ -9,7 +9,7 @@ version. For how to use the commands together, see the
 |---|---|
 | Setup | [`aatm init`](#aatm-init), [`aatm doctor`](#aatm-doctor), [`aatm index-vocab`](#aatm-index-vocab), [`aatm vector-db check`](#aatm-vector-db-check), [`aatm vector-db upload`](#aatm-vector-db-upload) |
 | Clinical notes to OMOP tables | [`aatm omop run`](#aatm-omop-run), [`aatm omop status`](#aatm-omop-status), [`aatm omop failures`](#aatm-omop-failures), [`aatm omop rebuild`](#aatm-omop-rebuild), [`aatm omop pilot log`](#aatm-omop-pilot-log), [`aatm omop pilot compare`](#aatm-omop-pilot-compare), [`aatm cache info`](#aatm-cache-info), [`aatm cache clear`](#aatm-cache-clear) |
-| Vocabulary views | [`aatm view build`](#aatm-view-build) |
+| Vocabulary views | [`aatm view build`](#aatm-view-build), [`aatm view delete`](#aatm-view-delete) |
 | Entity definitions | [`aatm schema`](#aatm-schema) |
 | Terminology mapping | [`aatm map`](#aatm-map), [`aatm search-ui`](#aatm-search-ui), [`aatm serve`](#aatm-serve) |
 
@@ -269,6 +269,7 @@ $ aatm view [OPTIONS] COMMAND [ARGS]...
 **Commands**:
 
 * `build`: Build a vocabulary view from a YAML file,...
+* `delete`: Delete a vocabulary view, and its...
 
 #### `aatm view build`
 
@@ -288,8 +289,28 @@ $ aatm view build [OPTIONS] YAML
 
 * `--overwrite`: Replace the view if it exists.
 * `-e, --embedding-model TEXT`: Embedding model of the index. Overrides the YAML file; by default, the model of the local index built last.
+* `--vector-db TEXT`: Where to keep the index: &#x27;local&#x27; or &#x27;pgvector&#x27; (a new table in the database of AATM_PG_DSN). Overrides the YAML file; by default, local.
 * `--vocab-db PATH`: The vocabulary database to copy from.  [default: (.aatm/omop.db)]
-* `--reuse-from PATH`: Folder of a local index to copy embeddings from. By default, the one &#x27;aatm init&#x27; built for the model.
+* `--reuse-from TEXT`: Index to copy embeddings from: the folder of a local index or of another view, or &#x27;pgvector&#x27; for the one &#x27;aatm init&#x27; built in PostgreSQL. By default, the one &#x27;aatm init&#x27; built for the model.
+* `--help`: Show this message and exit.
+
+#### `aatm view delete`
+
+Delete a vocabulary view, and its PostgreSQL table
+
+**Usage**:
+
+```console
+$ aatm view delete [OPTIONS] NAME
+```
+
+**Arguments**:
+
+* `NAME`: The view&#x27;s name.  [required]
+
+**Options**:
+
+* `-y, --yes`: Don&#x27;t ask.
 * `--help`: Show this message and exit.
 
 ### `aatm cache`

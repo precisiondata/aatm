@@ -21,7 +21,8 @@ project root.
 
 With `AATM_VECTOR_DB=cloud`, `pinecone` or `pgvector`, the search indexes live in
 Chroma Cloud, Pinecone or PostgreSQL instead of `chroma_vector_dbs/` (see
-[Environment variables](env.md#vector-database)).
+[Environment variables](env.md#vector-database)). Vocabulary views are local unless they
+are built with `--vector-db pgvector`.
 
 `aatm init` also unpacks the vocabulary CSV files into `./vocabularies` (or
 `--vocab-dir`). They can be deleted once `omop.db` is built, unless you want to rebuild
