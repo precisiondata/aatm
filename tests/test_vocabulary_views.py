@@ -17,7 +17,7 @@ import questionary
 from chromadb import EmbeddingFunction
 from typer.testing import CliRunner
 
-from aatm import built_stores
+from aatm import built_stores, vocabulary_views
 from aatm.concept_search import ConceptSearchTools
 from aatm.embedding_functions import Prompts
 from aatm.local_database_utils import (
@@ -523,6 +523,73 @@ def test_the_database_has_no_free_pages(project, tmp_path):
         "manifest.json",
         "omop.db",
     ]
+
+
+def vector_files(view: Path) -> dict[str, bytes]:
+    """The files of the vector index, which ChromaDB saves next to its database."""
+    return {
+        p.name: p.read_bytes() for p in view.glob("index/*/*") if p.suffix == ".bin"
+    }
+
+
+@pytest.mark.parametrize("repeat", range(3))
+def test_the_index_holds_nothing_of_the_memory_of_the_process(
+    project, monkeypatch, repeat
+):
+    """ChromaDB saves memory it didn't clear: it must not be this process's."""
+    monkeypatch.setenv("OPENAI_API_KEY", "leftover-in-memory")
+    (project / ".env").write_text("SOME_KEY=leftover-in-memory\n", encoding="utf-8")
+    for size in (100, 1_000, 10_000, 100_000, 1_000_000):
+        freed = [bytearray(b"leftover-in-memory " * (size // 19)) for _ in range(20)]
+        del freed
+    path = build_view(config())
+    assert vector_files(path)
+    assert_absent(path, "leftover-in-memory", "ICD10CM", "Maps to", *SOURCE_NAMES)
+
+
+@pytest.mark.parametrize("count", [1, 2, 4, 5])
+def test_opening_a_view_does_not_write_its_vector_index(project, tmp_path, count):
+    """Nor may the memory of a process that opens the view end up in it."""
+    ids = [DISORDER, WING, LEFT_WING, FEVER, ENGLISH]
+    path = build_view(
+        config(names=["standard_concept"], **excluding(tmp_path, ids[count:]))
+    )
+    before = vector_files(path)
+    assert len(before) == 4
+    view = load_view("benchmark")
+    tools = ConceptSearchTools(view.retriever, view.vocabulary)
+    assert len(tools.semantic_search("zorblax disorder")) == count
+    assert len(records(path)) == count
+    release_chromadb_clients()
+    assert vector_files(path) == before
+
+
+def test_an_index_larger_than_a_batch_of_chromadb(tmp_path):
+    with closing(
+        vocabulary_views._IndexWriter(tmp_path / "index", "expressions", {"a": "b"})
+    ) as writer:
+        for start in range(0, 12_000, 6_000):
+            ids = [str(i) for i in range(start, start + 6_000)]
+            writer.add(
+                ids=ids,
+                embeddings=np.random.default_rng(0).random((6_000, 4), np.float32),
+                documents=ids,
+                metadatas=[{"expression": i} for i in ids],
+            )
+        writer.finish()
+    assert len(records(tmp_path)) == 12_000
+
+
+def test_an_index_that_can_not_be_written(project, monkeypatch):
+    write = vocabulary_views._IndexWriter.add
+
+    def add_wrongly(self, **kwargs):
+        write(self, **{**kwargs, "ids": [1] * len(kwargs["ids"])})
+
+    monkeypatch.setattr(vocabulary_views._IndexWriter, "add", add_wrongly)
+    with pytest.raises(ViewError, match="index could not be written"):
+        build_view(config())
+    assert list((project / ".aatm/views").iterdir()) == []
 
 
 # --- embeddings -----------------------------------------------------------------------

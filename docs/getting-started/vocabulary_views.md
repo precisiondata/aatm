@@ -102,8 +102,10 @@ filter, so give it one, e.g. `where={"expression_vocabulary_id": "ICD10CM"}`.
 
 ## Leaving out concepts and names
 
-Excluded concepts and names are in no index record and no database table. Names are
-compared after Unicode normalization, ignoring case and repeated spaces.
+Excluded concepts and names are in no index record and no database table. Both are
+written from nothing, and the index by a separate process that gets only the view's
+records, because ChromaDB saves memory it didn't clear in its files. Names are compared
+after Unicode normalization, ignoring case and repeated spaces.
 
 - **Excluding a concept doesn't exclude its name elsewhere.** Another concept can have
   the same name or synonym, e.g. an ICD-10-CM code named like a SNOMED concept. To

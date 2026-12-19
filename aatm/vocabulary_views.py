@@ -42,9 +42,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import pickle
 import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 import unicodedata
@@ -319,6 +323,7 @@ class _ViewDatabase:
         self.excluded_ids = _read_ids(config.exclude_concepts)
         self.excluded_names = _read_names(config.exclude_names)
         self.con = sqlite3.connect(path.resolve().as_uri(), uri=True)
+        self.con.execute("PRAGMA main.secure_delete = ON")
         self.con.create_function(
             "normalize_name", 1, normalize_name, deterministic=True
         )
@@ -850,26 +855,101 @@ class _Embeddings:
             gpu_memory_cleanup()
 
 
+_WRITER_ENVIRONMENT = (
+    "PATH",
+    "SYSTEMROOT",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "HOME",
+    "USERPROFILE",
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+)
+"""What the process that writes an index gets of the environment: no API keys."""
+
+
+class _IndexWriter:
+    """Writes a new ChromaDB database in a process of its own.
+
+    ChromaDB saves memory it didn't clear in the files of the vector index. This
+    process reads the whole vocabulary, so it must not write them: see
+    `aatm._view_index_writer`.
+    """
+
+    def __init__(self, path: Path, name: str, metadata: dict[str, Any]):
+        path.mkdir()
+        script = Path(__file__).with_name("_view_index_writer.py")
+        environment = {k: os.environ[k] for k in _WRITER_ENVIRONMENT if k in os.environ}
+        # Import what this process would import, from any folder.
+        environment["PYTHONPATH"] = os.pathsep.join(
+            str(Path(p).resolve()) for p in sys.path if p
+        )
+        # A file, because a full pipe nobody reads would block the writer.
+        self._errors = tempfile.TemporaryFile()
+        self._process = subprocess.Popen(
+            # -P: the folder of the script has modules named like others.
+            [sys.executable, "-P", str(script)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=self._errors,
+            env=environment,
+            # ChromaDB reads settings from a .env file in the current folder.
+            cwd=path,
+        )
+        self._send({"path": str(path.resolve()), "name": name, "metadata": metadata})
+
+    def _send(self, message: Any) -> None:
+        assert self._process.stdin is not None
+        try:
+            pickle.dump(message, self._process.stdin)
+            self._process.stdin.flush()
+        except OSError as e:  # The process ended.
+            raise self._failure() from e
+
+    def _failure(self) -> ViewError:
+        self._process.wait()
+        self._errors.seek(0)
+        errors = self._errors.read().decode(errors="replace").strip()
+        return ViewError(f"The index could not be written: {errors[-2000:]}")
+
+    def add(self, **records: Any) -> None:
+        """Add records, given as the arguments of ``Collection.add``."""
+        self._send(records)
+
+    def finish(self) -> None:
+        """Wait until every record is written."""
+        self._send(None)
+        if self._process.wait() != 0:
+            raise self._failure()
+
+    def close(self) -> None:
+        """Stop the process, if it didn't finish."""
+        if self._process.poll() is None:
+            self._process.kill()
+            self._process.wait()
+        if self._process.stdin is not None:
+            try:
+                self._process.stdin.close()
+            except OSError:  # Data the process never read.
+                pass
+        self._errors.close()
+
+
 class _ViewIndex:
     """Builds a view's index: a new ChromaDB database that only gets the view's names."""
 
     def __init__(self, path: Path, embeddings: _Embeddings):
-        from aatm.vector_db import ChromaConnection
-
         self.embeddings = embeddings
-        self.client: Any = ChromaConnection.local(str(path.resolve())).client()
-        self.collection: Any = self.client.create_collection(
-            embeddings.spec.collection_name,
-            metadata=embeddings.index_metadata,
-            embedding_function=None,
+        self.writer = _IndexWriter(
+            path, embeddings.spec.collection_name, embeddings.index_metadata
         )
-        self.batch_size = min(_WRITE_BATCH, self.client.get_max_batch_size())
         self.by_origin: dict[str, int] = {}
         self._digests: dict[str, str] = {}
 
     def close(self) -> None:
-        self.collection = None
-        _close_client(self.client)
+        self.writer.close()
 
     def build(
         self, names: Iterable[tuple[ExpressionOrigin, pd.DataFrame]]
@@ -913,6 +993,7 @@ class _ViewIndex:
 
         if not self._digests:
             raise ViewError("The view has no names to index")
+        self.writer.finish()
         return {
             "collection": self.embeddings.spec.collection_name,
             "records": len(self._digests),
@@ -930,7 +1011,7 @@ class _ViewIndex:
         batch: list[dict[str, Any]] = []
         for record in records:
             batch.append(record)
-            if len(batch) == self.batch_size:
+            if len(batch) == _WRITE_BATCH:
                 yield batch
                 batch = []
         if batch:
@@ -940,7 +1021,7 @@ class _ViewIndex:
         pairs = list(items)
         if not pairs:
             return
-        self.collection.add(
+        self.writer.add(
             ids=[record["expression_id"] for record, _ in pairs],
             embeddings=np.asarray([vector for _, vector in pairs], dtype=np.float32),
             documents=[record["expression"] for record, _ in pairs],
