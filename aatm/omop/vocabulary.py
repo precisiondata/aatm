@@ -1,6 +1,7 @@
 """Concept lookups in the local OMOP vocabulary database built by ``aatm init``."""
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Callable, Iterable, Optional, Protocol
 
@@ -42,7 +43,8 @@ def _tables(con: sqlite3.Connection) -> set[str]:
 def missing_vocabulary_indexes(path: str | Path = DEFAULT_VOCABULARY_DB) -> list[str]:
     """`VOCABULARY_INDEXES` that a vocabulary database lacks, for its tables."""
     uri = f"file:{Path(path).as_posix()}?mode=ro"
-    with sqlite3.connect(uri, uri=True) as con:
+    # `closing`: a connection's own `with` only ends its transaction.
+    with closing(sqlite3.connect(uri, uri=True)) as con:
         tables = _tables(con)
         existing = {
             name

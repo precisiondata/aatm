@@ -1,6 +1,7 @@
 """Vocabulary views: what their files hold, and what they must not."""
 
 import dataclasses
+import gc
 import hashlib
 import json
 import os
@@ -523,6 +524,21 @@ def test_the_database_has_no_free_pages(project, tmp_path):
         "manifest.json",
         "omop.db",
     ]
+
+
+def test_the_database_is_closed_after_the_build(project):
+    """Whenever Python collects garbage: Windows doesn't move or delete open files."""
+    gc.collect()
+    gc.disable()
+    try:
+        view = build_view(config())
+        for con in gc.get_objects():
+            if isinstance(con, sqlite3.Connection):
+                with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                    con.execute("SELECT 1")
+    finally:
+        gc.enable()
+    assert view.exists()
 
 
 def vector_files(view: Path) -> dict[str, bytes]:
