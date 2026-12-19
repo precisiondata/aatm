@@ -930,3 +930,281 @@ def test_terminology_mapper_coder_passes_contexts_to_an_agentic_selector(
     assert tables.rows["measurement"][0].measurement_concept_id == 3016723
     df = tables.mappings_dataframe()
     assert df[df.column == "measurement_concept_id"].rationale.iloc[0] == "mg/dL"
+
+
+# --- incomplete lists, pages, and limited tools --------------------------------------
+
+
+@pytest.fixture
+def family_db(vocab_db):
+    """`vocab_db` with 25 more children of "Creatinine measurement" (27 in all)."""
+    con = sqlite3.connect(vocab_db)
+    for n in range(25):
+        cid = str(5000000 + n)
+        # Pairs share a name, so only the id orders them.
+        con.execute(
+            "INSERT INTO concept VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (cid, f"Variant {n // 2:02d}", "Measurement", "SNOMED", "x", "S", cid)
+            + ("", "", None),
+        )
+        con.execute(
+            "INSERT INTO concept_ancestor VALUES ('4324383', ?, '1', '1')", (cid,)
+        )
+        con.execute(
+            "INSERT INTO concept_relationship VALUES ('45576876',?,'Subsumes','','',NULL)",
+            (cid,),
+        )
+    # The same relationship, recorded twice.
+    con.execute(
+        "INSERT INTO concept_relationship VALUES ('45576876','5000000','Subsumes','1','',NULL)"
+    )
+    con.commit()
+    con.close()
+    return vocab_db
+
+
+def test_cut_off_lists_have_a_total(family_db):
+    tools = ConceptSearchTools(None, family_db, top_k=10)
+    children = tools.hierarchy(4324383, "children")
+    assert isinstance(children, list)
+    assert (len(children), children.total, children.complete) == (20, 27, False)
+    found = tools.lexical_search("variant")
+    assert (len(found), found.total, found.complete) == (10, 25, False)
+    for complete in (
+        tools.hierarchy(3016723, "parents"),
+        tools.lexical_search("hemoglobin"),
+        tools.lexical_search("  "),
+    ):
+        assert complete.complete and complete.total == len(complete)
+
+
+@pytest.mark.parametrize(
+    "parent, scope",
+    [(4324383, {}), (45576876, {"standard": False, "vocabularies": ["SNOMED"]})],
+)
+def test_pages_return_every_child_once(family_db, parent, scope):
+    tools = ConceptSearchTools(None, family_db)
+    pages, offset = [], 0
+    while page := tools.hierarchy(parent, "children", top_k=3, offset=offset, **scope):
+        pages += [c.concept_id for c in page]
+        offset += len(page)
+    everything = tools.hierarchy(parent, "children", top_k=50, **scope)
+    assert pages == [c.concept_id for c in everything]
+    assert len(pages) == len(set(pages)) == page.total
+    with pytest.raises(ValueError, match="offset"):
+        tools.hierarchy(parent, "children", offset=-1, **scope)
+
+
+def test_agent_is_told_about_cut_off_lists_and_reads_the_rest(family_db):
+    steps = [
+        step("hierarchy", concept_id=4324383, direction="children"),
+        AgentStep(
+            reasoning="r",
+            action="hierarchy",
+            query=None,
+            concept_id=4324383,
+            direction="children",
+            confidence=None,
+            offset=20,
+        ),
+        step("lexical_search", query="variant"),
+        step("lexical_search", query="hemoglobin"),
+        step("finish", confidence="low"),
+    ]
+    agent, llm = make_agent(steps, family_db)
+    result = asyncio.run(agent.search(CodingContext(text="x")))
+    first, second, third, fourth = result.trace[1:5]
+    assert "\nShowing 20 of 27. Set offset to 20 to see others." in llm.prompts[1]
+    assert (first["shown"], first["total"], len(first["results"])) == (20, 27, 20)
+    assert "\nShowing 7 of 27 (21 to 27)." in llm.prompts[2]
+    assert "[hierarchy children of 4324383 from offset 20]" in llm.prompts[2]
+    assert (second["offset"], second["shown"], second["total"]) == (20, 7, 27)
+    assert not set(first["results"]) & set(second["results"])
+    assert "\nShowing 10 of 25. Narrow the search to see others." in llm.prompts[3]
+    assert (third["shown"], third["total"]) == (10, 25)
+    # A complete list has no such line.
+    assert "Showing" not in llm.prompts[4].split("[lexical_search 'hemoglobin']")[1]
+    assert set(fourth) == {"action", "reasoning", "query", "results"}
+
+
+def test_an_offset_past_the_end_or_below_zero(family_db):
+    def page(offset):
+        return step("hierarchy", concept_id=4324383, direction="children").model_copy(
+            update={"offset": offset}
+        )
+
+    agent, llm = make_agent([page(40), page(-1), step("finish")], family_db)
+    result = asyncio.run(agent.search(CodingContext(text="x")))
+    assert "No results from offset 40: there are 27 in all." in llm.prompts[1]
+    assert result.trace[2]["error"] == "offset must be 0 or more."
+
+
+def test_a_rejected_header_says_when_its_children_are_cut_off(family_db):
+    agent, llm = make_agent(
+        [step("finish", concept_id=45576876, confidence="high"), step("finish")],
+        family_db,
+        top_k=1,
+    )
+    scope = ["ICD10CM", "SNOMED"]
+    asyncio.run(
+        agent.search(CodingContext(text="x"), vocabularies=scope, standard=False)
+    )
+    assert "Showing 2 of 27. Set offset to 2 to see others." in llm.prompts[1]
+
+
+def test_steps_without_an_offset_stay_valid_and_strict_schemas_ask_for_it():
+    from openai.lib._pydantic import to_strict_json_schema
+
+    assert step("finish").offset is None
+    assert "offset" in to_strict_json_schema(AgentStep)["required"]
+
+
+def test_enabled_actions_limit_the_tools_and_the_prompt(vocab_db):
+    tools = ConceptSearchTools(
+        FakeRetriever(), vocab_db, enabled_actions=["hierarchy", "lexical_search"]
+    )
+    assert tools.actions == ["lexical_search", "hierarchy"]
+    for call in (
+        lambda: tools.semantic_search("x"),
+        lambda: tools.code_lookup("E11"),
+        lambda: tools.concept_details(201826),
+    ):
+        with pytest.raises(ValueError, match="not enabled"):
+            call()
+
+    llm = ScriptedLLM([step("code_lookup", query="E11"), step("finish")])
+    agent = ConceptSearchAgent(llm, tools)
+    result = asyncio.run(agent.search(CodingContext(text="creatinine")))
+    assert result.trace[0]["action"] == "lexical_search"  # the first enabled search
+    assert "code_lookup is not available" in result.trace[1]["error"]
+    assert "results" not in result.trace[1]
+    for standard in (True, False):
+        prompt = agent.system_prompt(vocabularies=ICD, standard=standard).casefold()
+        for word in ("semantic", "code_lookup", "concept_details"):
+            assert word not in prompt
+        assert "lexical_search" in prompt and "use hierarchy" in prompt
+
+
+@pytest.mark.parametrize("standard", [True, False])
+def test_the_prompt_names_only_the_enabled_actions(vocab_db, standard):
+    from aatm.concept_search.tools import ACTIONS
+
+    words = dict(zip(ACTIONS, ("semantic", "lexical", "code_lookup")))
+    for action in ACTIONS:
+        tools = ConceptSearchTools(FakeRetriever(), vocab_db, enabled_actions=[action])
+        agent = ConceptSearchAgent(ScriptedLLM([]), tools)
+        prompt = agent.system_prompt(vocabularies=ICD, standard=standard).casefold()
+        for other in ACTIONS:
+            word = words.get(other, other)
+            # "Codes are hierarchical" is about the codes, not the tool.
+            assert (word in prompt.replace("hierarchical", "")) == (other == action)
+        assert "\n- \n" not in prompt and " \n" not in prompt
+
+
+def test_enabled_actions_must_exist_and_be_available(vocab_db):
+    with pytest.raises(ValueError, match="Unknown action 'sql'"):
+        ConceptSearchTools(None, vocab_db, enabled_actions=["sql"])
+    with pytest.raises(ValueError, match="needs a retriever"):
+        ConceptSearchTools(None, vocab_db, enabled_actions=["semantic_search"])
+    with pytest.raises(ValueError, match="needs a vocabulary"):
+        ConceptSearchTools(FakeRetriever(), enabled_actions=["hierarchy"])
+    with pytest.raises(ValueError, match="list of tool names"):
+        ConceptSearchTools(None, vocab_db, enabled_actions="hierarchy")
+
+
+def test_without_a_text_search_the_agent_starts_from_nothing(vocab_db):
+    tools = ConceptSearchTools(None, vocab_db, enabled_actions=["code_lookup"])
+    llm = ScriptedLLM([step("finish")])
+    result = asyncio.run(ConceptSearchAgent(llm, tools).search(CodingContext(text="x")))
+    assert result.error is None and result.tool_calls == 0
+    assert "Results so far:\n\nNone yet." in llm.prompts[0]
+
+
+def test_without_hierarchy_a_header_is_accepted_and_its_children_stay_hidden(vocab_db):
+    tools = ConceptSearchTools(None, vocab_db, enabled_actions=["lexical_search"])
+    llm = ScriptedLLM([step("finish", concept_id=45576876, confidence="high")])
+    result = asyncio.run(
+        ConceptSearchAgent(llm, tools).search(
+            CodingContext(text="t2dm"), vocabularies=ICD, standard=False
+        )
+    )
+    assert result.concept.concept_id == 45576876
+
+
+SOURCE_NAME = "Sugar sickness of adults"
+
+
+def source_hit():
+    """The SNOMED concept, found by the name of a source concept that maps to it."""
+    return expression("201826", text=SOURCE_NAME).model_copy(
+        update={"expression_concept_id": "45576876"}
+    )
+
+
+class SourceNameRetriever(FakeRetriever):
+    def retrieve(self, queries, where=None, top_k=None, *args, **kwargs):
+        return RetrieverResults(queries=queries, results=[[source_hit()]])
+
+
+def test_show_mappings_false_hides_mappings_and_source_names(vocab_db):
+    shown = ConceptSearchTools(SourceNameRetriever(), vocab_db)
+    hidden = ConceptSearchTools(SourceNameRetriever(), vocab_db, show_mappings=False)
+
+    assert shown.semantic_search("sugar")[0].matched == SOURCE_NAME
+    (found,) = hidden.semantic_search("sugar")
+    assert found.concept_id == 201826 and found.matched is None
+    # A concept's own synonym still shows why it was found.
+    own = expression("201826", text="T2DM")
+    hidden.retriever.retrieve = lambda queries, **_: RetrieverResults(  # type: ignore
+        queries=queries, results=[[own]]
+    )
+    assert hidden.semantic_search("t2dm")[0].matched == "T2DM"
+
+    assert [c.concept_id for c in shown.code_lookup("E11")] == [45576876, 201826]
+    assert [c.concept_id for c in hidden.code_lookup("E11")] == [45576876]
+    assert "maps to: 201826" in shown.concept_details(45576876)
+    details = hidden.concept_details(45576876)
+    assert "maps to" not in details and "201826" not in details
+    assert "LOINC axes: component=Creatinine" in hidden.concept_details(3016723)
+
+
+@pytest.mark.parametrize("initial", [True, False])
+def test_show_mappings_false_keeps_mappings_from_the_agent(vocab_db, initial):
+    from aatm.concept_search.tools import candidates_from_expressions
+
+    tools = ConceptSearchTools(SourceNameRetriever(), vocab_db, show_mappings=False)
+    llm = ScriptedLLM(
+        [
+            step("semantic_search", query="sugar"),
+            step("code_lookup", query="E11"),
+            step("concept_details", concept_id=45576876),
+            step("finish", concept_id=201826, confidence="high"),
+        ]
+    )
+    agent = ConceptSearchAgent(llm, tools)
+    candidates = candidates_from_expressions([source_hit()]) if initial else None
+    result = asyncio.run(
+        agent.search(CodingContext(text="dm2"), initial_candidates=candidates)
+    )
+    everything = "\n".join([*llm.prompts, *llm.systems, json.dumps(result.trace)])
+    assert SOURCE_NAME not in everything
+    assert SOURCE_NAME not in result.model_dump_json()
+    assert "map" not in everything.casefold()
+    assert "map" not in agent.system_prompt(vocabularies=ICD, standard=False).casefold()
+
+
+def test_tool_settings_are_part_of_the_cache_identity(vocab_db):
+    from aatm.omop.cache import describe_component
+
+    default = describe_component(ConceptSearchTools(None, vocab_db))
+    assert "enabled_actions" not in default and "show_mappings" not in default
+    limited = describe_component(
+        ConceptSearchTools(
+            None, vocab_db, enabled_actions=["hierarchy"], show_mappings=False
+        )
+    )
+    assert limited == {
+        **default,
+        "enabled_actions": ["hierarchy"],
+        "show_mappings": False,
+    }

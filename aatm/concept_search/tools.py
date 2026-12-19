@@ -20,10 +20,20 @@ in-scope concepts whose names were indexed (``aatm init`` indexes the names of
 non-standard concepts that map to a standard one), then those that map to the standard
 concepts it retrieves; hierarchy follows the vocabularies' own "Is a" and "Subsumes"
 relationships.
+
+**Incomplete lists.** Lexical search and hierarchy return a `CandidateList`, whose
+``total`` says how many concepts there are when the list is cut off. ``offset`` reads
+the rest of a hierarchy.
+
+**Limiting the tools.** ``enabled_actions`` keeps only some of the tools, e.g. for an
+ablation, and ``show_mappings=False`` hides mappings from what they return. Hiding is
+not removing: source names in the index still affect which concepts are found. To take
+mappings, names or concepts out of the data, build a vocabulary view
+(`aatm.vocabulary_views`).
 """
 
 from pathlib import Path
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Iterable, Literal, Optional, Sequence
 
 from pydantic import BaseModel
 
@@ -91,6 +101,33 @@ class Candidate(BaseModel):
         return f"{self.concept_id} {self.concept_name}"
 
 
+class CandidateList(list[Candidate]):
+    """A list of candidates that knows how many there were before it was cut off.
+
+    Attributes:
+        total: How many concepts matched, those left out included.
+        offset: How many of them were skipped before the first one in the list.
+        pageable: Whether the tool takes an ``offset`` to read the others.
+    """
+
+    def __init__(
+        self,
+        candidates: Iterable[Candidate] = (),
+        total: Optional[int] = None,
+        offset: int = 0,
+        pageable: bool = False,
+    ):
+        super().__init__(candidates)
+        self.total = offset + len(self) if total is None else total
+        self.offset = offset
+        self.pageable = pageable
+
+    @property
+    def complete(self) -> bool:
+        """Whether the list holds every concept that matched."""
+        return len(self) == self.total
+
+
 class VocabularySearch(SqliteConceptLookup):
     """Searches in the SQLite vocabulary database built by ``aatm init``.
 
@@ -131,17 +168,18 @@ class VocabularySearch(SqliteConceptLookup):
         vocabularies: Optional[Sequence[str]] = None,
         limit: int = 20,
         standard: bool = True,
-    ) -> list[Candidate]:
+    ) -> CandidateList:
         """Concepts whose name or a synonym contains every word of `query`.
 
         Standard concepts only, unless `standard` is ``False`` (see the module).
 
         Ranked by: exact name, name starting with the query, then shorter names, which
-        are usually the more general concepts.
+        are usually the more general concepts. At most `limit`: the list's ``total``
+        is the number of concepts found.
         """
         words = [w for w in query.casefold().split() if w]
         if not words:
-            return []
+            return CandidateList()
         scope, scope_params = self._scope_sql(domain, vocabularies, standard=standard)
         like = " AND ".join("lower({col}) LIKE ?" for _ in words)
         like_params = [f"%{w}%" for w in words]
@@ -168,7 +206,9 @@ class VocabularySearch(SqliteConceptLookup):
             if current is None or rank < current[0]:
                 best[candidate.concept_id] = (rank, candidate)
         ordered = sorted(best.values(), key=lambda item: item[0])
-        return [candidate for _, candidate in ordered[:limit]]
+        return CandidateList(
+            (candidate for _, candidate in ordered[:limit]), total=len(ordered)
+        )
 
     def search_code(self, code: str, valid_only: bool = False) -> list[Candidate]:
         """Concepts of any vocabulary whose code is `code`, ignoring case.
@@ -239,13 +279,23 @@ class VocabularySearch(SqliteConceptLookup):
         vocabularies: Optional[Sequence[str]] = None,
         limit: int = 25,
         standard: bool = True,
-    ) -> list[Candidate]:
+        offset: int = 0,
+    ) -> CandidateList:
         """Direct parents or children of a concept.
 
         Of a standard concept, from ``concept_ancestor``. With `standard` ``False``,
         from the "Is a" (parents) and "Subsumes" (children) relationships, which
         source vocabularies such as ICD-10-CM have but ``concept_ancestor`` leaves out.
+
+        Ordered by the length of the name, then by name and id, so pages are stable.
+        Returns `limit` concepts after the first `offset`; the list's ``total`` is the
+        number of parents or children in scope.
+
+        Raises:
+            ValueError: If `offset` is negative.
         """
+        if offset < 0:
+            raise ValueError(f"offset must be 0 or more, got {offset}")
         scope, scope_params = self._scope_sql(domain, vocabularies, standard=standard)
         if standard:
             this, other = (
@@ -269,11 +319,21 @@ class VocabularySearch(SqliteConceptLookup):
             f"c.concept_code, c.standard_concept, c.invalid_reason {source}{scope}",
             [str(concept_id), *scope_params],
         )
+        # One each: a relationship can be recorded twice, with other dates.
+        unique = {
+            c.concept_id: c
+            for c in (Candidate.from_concept(self._concept(row)) for row in rows)
+        }
         candidates = sorted(
-            (Candidate.from_concept(self._concept(row)) for row in rows),
-            key=lambda c: (len(c.concept_name), c.concept_name),
+            unique.values(),
+            key=lambda c: (len(c.concept_name), c.concept_name, c.concept_id),
         )
-        return candidates[:limit]
+        return CandidateList(
+            candidates[offset : offset + limit],
+            total=len(candidates),
+            offset=offset,
+            pageable=True,
+        )
 
 
 def _expression_candidate(expression: Any) -> Optional[Candidate]:
@@ -294,14 +354,34 @@ def _expression_candidate(expression: Any) -> Optional[Candidate]:
     )
 
 
-def candidates_from_expressions(expressions: Sequence[Any]) -> list[Candidate]:
-    """Retrieved expressions as candidates, one per standard concept, in rank order."""
+def candidates_from_expressions(
+    expressions: Sequence[Any], show_mappings: bool = True
+) -> list[Candidate]:
+    """Retrieved expressions as candidates, one per standard concept, in rank order.
+
+    Without `show_mappings`, ``matched`` is empty for the name of another concept,
+    one that maps to the candidate.
+    """
     seen: dict[int, Candidate] = {}
     for expression in expressions:
         candidate = _expression_candidate(expression)
         if candidate is not None and candidate.concept_id not in seen:
+            if not show_mappings and (
+                str(expression.expression_concept_id) != str(candidate.concept_id)
+            ):
+                candidate.matched = None
             seen[candidate.concept_id] = candidate
     return list(seen.values())
+
+
+ACTIONS = (
+    "semantic_search",
+    "lexical_search",
+    "code_lookup",
+    "concept_details",
+    "hierarchy",
+)
+"""The tools of `ConceptSearchTools`, by the name of their method."""
 
 
 class ConceptSearchTools:
@@ -315,6 +395,20 @@ class ConceptSearchTools:
             lexical search, code lookup, concept details and hierarchy. ``None``
             leaves only semantic search.
         top_k: Number of results per search.
+        enabled_actions: The tools to keep, e.g. ``["lexical_search", "hierarchy"]``
+            (see `ACTIONS`). The others are left out of the agent's prompt and
+            refused when called. ``None`` keeps every tool the retriever and the
+            vocabulary allow.
+        show_mappings: ``False`` hides the mappings between concepts: concept
+            details leave out "Maps to", a code lookup returns only the concepts
+            with that code, and ``matched`` is empty when the text that matched is
+            the name of another concept. This only hides text: if source names are
+            in the index, they still affect which concepts are found. Vocabulary
+            views remove them (see `aatm.vocabulary_views`).
+
+    Raises:
+        ValueError: Without a retriever and a vocabulary, or if `enabled_actions`
+            has an unknown tool or one that needs the missing one.
     """
 
     def __init__(
@@ -322,6 +416,8 @@ class ConceptSearchTools:
         retriever: Any = None,
         vocabulary: VocabularySearch | str | Path | None = None,
         top_k: int = 10,
+        enabled_actions: Optional[Sequence[str]] = None,
+        show_mappings: bool = True,
     ):
         if retriever is None and vocabulary is None:
             raise ValueError(
@@ -334,6 +430,20 @@ class ConceptSearchTools:
             else vocabulary
         )
         self.top_k = top_k
+        self.show_mappings = show_mappings
+        self.enabled_actions: Optional[list[str]] = None
+        if enabled_actions is not None:
+            if isinstance(enabled_actions, str):
+                raise ValueError("enabled_actions must be a list of tool names")
+            for action in enabled_actions:
+                if action not in ACTIONS:
+                    raise ValueError(
+                        f"Unknown action {action!r}. Use some of: {', '.join(ACTIONS)}"
+                    )
+                if action not in self.actions:
+                    needs = "retriever" if action == "semantic_search" else "vocabulary"
+                    raise ValueError(f"The action {action!r} needs a {needs}")
+            self.enabled_actions = [a for a in ACTIONS if a in enabled_actions]
 
     @property
     def actions(self) -> list[str]:
@@ -343,7 +453,15 @@ class ConceptSearchTools:
             actions.append("semantic_search")
         if self.vocabulary is not None:
             actions += ["lexical_search", "code_lookup", "concept_details", "hierarchy"]
+        if self.enabled_actions is not None:
+            actions = [a for a in actions if a in self.enabled_actions]
         return actions
+
+    def _check_enabled(self, action: str) -> None:
+        if self.enabled_actions is not None and action not in self.enabled_actions:
+            raise ValueError(
+                f"{action} is not enabled. Enabled: {self.enabled_actions}"
+            )
 
     def semantic_search(
         self,
@@ -353,6 +471,7 @@ class ConceptSearchTools:
         top_k: Optional[int] = None,
         standard: bool = True,
     ) -> list[Candidate]:
+        self._check_enabled("semantic_search")
         if self.retriever is None:
             raise ValueError("semantic_search needs a retriever")
         k = top_k or self.top_k
@@ -363,7 +482,7 @@ class ConceptSearchTools:
         results = self.retriever.retrieve(
             [query], where=retriever_filter(domain, vocabularies), top_k=k * 2
         )
-        return candidates_from_expressions(results.results[0])[:k]
+        return candidates_from_expressions(results.results[0], self.show_mappings)[:k]
 
     def _semantic_search_source(
         self,
@@ -456,7 +575,9 @@ class ConceptSearchTools:
         vocabularies: Optional[Sequence[str]] = None,
         top_k: Optional[int] = None,
         standard: bool = True,
-    ) -> list[Candidate]:
+    ) -> CandidateList:
+        """Concepts with a name containing every word of `query`, at most `top_k`."""
+        self._check_enabled("lexical_search")
         assert self.vocabulary is not None
         return self.vocabulary.search_names(
             query, domain, vocabularies, limit=top_k or self.top_k, standard=standard
@@ -471,15 +592,21 @@ class ConceptSearchTools:
     ) -> list[Candidate]:
         """The concepts with this code, and the in-scope standard concepts they map to.
 
-        With `standard` ``False``, the valid in-scope concepts with this code.
+        With `standard` ``False``, the valid in-scope concepts with this code. Without
+        ``show_mappings``, only the concepts with this code either way.
         """
+        self._check_enabled("code_lookup")
         assert self.vocabulary is not None
         found = self.vocabulary.search_code(code, valid_only=not standard)
         if not standard:
             return [
                 c for c in found if in_scope(c, domain, vocabularies, standard=False)
             ]
-        maps_to = self.vocabulary.maps_to(c.concept_id for c in found if not c.standard)
+        maps_to = (
+            self.vocabulary.maps_to(c.concept_id for c in found if not c.standard)
+            if self.show_mappings
+            else {}
+        )
         targets = self.vocabulary.by_id({t for ts in maps_to.values() for t in ts})
         results: list[Candidate] = []
         for candidate in found:
@@ -497,6 +624,7 @@ class ConceptSearchTools:
         ]
 
     def concept_details(self, concept_id: int) -> str:
+        self._check_enabled("concept_details")
         assert self.vocabulary is not None
         concept = self.vocabulary.by_id([concept_id]).get(concept_id)
         if concept is None:
@@ -517,7 +645,7 @@ class ConceptSearchTools:
         related_ids = {
             target
             for rel, target in relationships
-            if rel in LOINC_AXES or rel == "Maps to"
+            if rel in LOINC_AXES or (rel == "Maps to" and self.show_mappings)
         }
         names = self.vocabulary.by_id(related_ids)
         axes = {
@@ -537,7 +665,10 @@ class ConceptSearchTools:
         maps_to = [
             names[target]
             for rel, target in relationships
-            if rel == "Maps to" and target in names and target != concept_id
+            if self.show_mappings
+            and rel == "Maps to"
+            and target in names
+            and target != concept_id
         ]
         for target in maps_to:
             lines.append(f"maps to: {Candidate.from_concept(target).line()}")
@@ -551,7 +682,13 @@ class ConceptSearchTools:
         vocabularies: Optional[Sequence[str]] = None,
         top_k: Optional[int] = None,
         standard: bool = True,
-    ) -> list[Candidate]:
+        offset: int = 0,
+    ) -> CandidateList:
+        """The direct parents or children of a concept, at most twice `top_k`.
+
+        `offset` skips the first ones, to read the rest of a list that was cut off.
+        """
+        self._check_enabled("hierarchy")
         assert self.vocabulary is not None
         return self.vocabulary.neighbours(
             concept_id,
@@ -560,6 +697,7 @@ class ConceptSearchTools:
             vocabularies,
             limit=(top_k or self.top_k) * 2,
             standard=standard,
+            offset=offset,
         )
 
 

@@ -594,6 +594,14 @@ def describe_component(obj: Any, _depth: int = 0) -> Any:
                 described[name] = describe_component(child, _depth + 1)
     from aatm.concept_search.agent import ConceptSearchAgent
     from aatm.concept_search.selector import AgenticSelector
+    from aatm.concept_search.tools import ConceptSearchTools
+
+    if isinstance(obj, ConceptSearchTools):
+        # Only when set, so the identity of tools with the defaults is unchanged.
+        if obj.enabled_actions is not None:
+            described["enabled_actions"] = list(obj.enabled_actions)
+        if not obj.show_mappings:
+            described["show_mappings"] = False
 
     # The selector's agent may not exist yet: its retriever is bound later.
     if isinstance(obj, (ConceptSearchAgent, AgenticSelector)):

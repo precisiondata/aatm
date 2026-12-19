@@ -47,7 +47,12 @@ from typing import Any, Literal, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from aatm.concept_search.tools import Candidate, ConceptSearchTools, in_scope
+from aatm.concept_search.tools import (
+    Candidate,
+    CandidateList,
+    ConceptSearchTools,
+    in_scope,
+)
 from aatm.llm import LLMSettings, StructuredLLM, create_llm
 from aatm.llm.usage import track_usage
 from aatm.logs import get_logger
@@ -109,8 +114,9 @@ class CodingContext(BaseModel):
 class AgentStep(BaseModel):
     """One step of the agent: the next action and its arguments.
 
-    Every field is required (``null`` when unused) so the schema is accepted by
-    every provider's structured-output mode.
+    Fields are required (``null`` when unused) so the schema is accepted by every
+    provider's structured-output mode. Only ``offset`` has a default, so steps
+    written without it stay valid; strict modes still ask for it.
     """
 
     reasoning: str = Field(
@@ -132,6 +138,11 @@ class AgentStep(BaseModel):
     )
     confidence: Optional[Confidence] = Field(
         description="For finish: high, medium or low (see the scale). null otherwise."
+    )
+    offset: Optional[int] = Field(
+        default=None,
+        description="For hierarchy: how many concepts to skip, to read the rest of a "
+        "list that was cut off. null to start at the first one.",
     )
 
 
@@ -243,6 +254,54 @@ ACTION_HELP = {
 }
 
 
+_ACTION_HELP_NO_MAPPINGS = {
+    **ACTION_HELP,
+    "code_lookup": "- code_lookup: query = a code, e.g. '2160-0' or 'I63'. Finds it in every vocabulary.",
+    "concept_details": "- concept_details: concept_id. Domain, synonyms, LOINC axes.",
+}
+"""`ACTION_HELP` for tools with ``show_mappings=False``."""
+
+_LEXICAL_ADVICE = (
+    "lexical search finds names and synonyms containing every word of the query. Use "
+    "few, distinctive words for it."
+)
+# The sentences of the system prompts about a tool, which go when it is not enabled:
+# (tool, the text, what replaces it).
+_ACTION_ADVICE = [
+    (
+        "lexical_search",
+        "- Embedding (semantic) search can miss exact names; " + _LEXICAL_ADVICE + "\n",
+        "",
+    ),
+    (
+        "semantic_search",
+        "- Embedding (semantic) search can miss exact names; lexical search",
+        "- Lexical search",
+    ),
+    (
+        "concept_details",
+        "Check concept_details (LOINC axes: component, property, time, system, scale, "
+        "method) when variants look alike. ",
+        "",
+    ),
+    (
+        "hierarchy",
+        "Use hierarchy to move to a more general or more specific concept.",
+        "",
+    ),
+    ("hierarchy", ", and use hierarchy children to find it", ""),
+]
+
+
+def _without_advice(prompt: str, actions: Sequence[str]) -> str:
+    """The system prompt without its advice on the tools missing from `actions`."""
+    for action, text, replacement in _ACTION_ADVICE:
+        if action not in actions:
+            prompt = prompt.replace(text, replacement)
+    # What is left of a line whose last sentence, or every sentence, is gone.
+    return prompt.replace("\n- \n", "\n").replace(". \n", ".\n")
+
+
 def _scope_text(domain: Optional[str], vocabularies: Optional[Sequence[str]]) -> str:
     parts = []
     if domain:
@@ -250,6 +309,38 @@ def _scope_text(domain: Optional[str], vocabularies: Optional[Sequence[str]]) ->
     if vocabularies:
         parts.append(f"from {', '.join(vocabularies)}")
     return " ".join(parts) if parts else "of any domain and vocabulary"
+
+
+_TEXT_SEARCHES = ("semantic_search", "lexical_search")
+
+
+def cut_off_notice(candidates: Sequence[Candidate]) -> Optional[str]:
+    """What to tell the agent about a list that leaves concepts out, or ``None``.
+
+    Only a `CandidateList` knows what it leaves out.
+    """
+    if not isinstance(candidates, CandidateList) or candidates.complete:
+        return None
+    shown, total, offset = len(candidates), candidates.total, candidates.offset
+    end = offset + shown
+    if not shown:
+        return f"No results from offset {offset}: there are {total} in all."
+    notice = f"Showing {shown} of {total}"
+    if offset:
+        notice += f" ({offset + 1} to {end})"
+    if end == total:
+        return f"{notice}."
+    if candidates.pageable:
+        return f"{notice}. Set offset to {end} to see others."
+    return f"{notice}. Narrow the search to see others."
+
+
+def _summary(candidates: Sequence[Candidate]) -> dict[str, Any]:
+    """The results of a tool for the trace, with the numbers of a list cut off."""
+    summary: dict[str, Any] = {"results": [c.short() for c in candidates]}
+    if isinstance(candidates, CandidateList) and not candidates.complete:
+        summary.update(shown=len(candidates), total=candidates.total)
+    return summary
 
 
 class ConceptSearchAgent:
@@ -292,6 +383,10 @@ class ConceptSearchAgent:
         self.top_k = top_k
         self.instructions = (instructions or "").strip() or None
 
+    @property
+    def _show_mappings(self) -> bool:
+        return getattr(self.tools, "show_mappings", True)
+
     def system_prompt(
         self,
         domain: Optional[str] = None,
@@ -299,9 +394,13 @@ class ConceptSearchAgent:
         standard: bool = True,
     ) -> str:
         """The system prompt of a search, with the task instructions if any."""
-        system = (SYSTEM_PROMPT if standard else SOURCE_SYSTEM_PROMPT).format(
+        template = SYSTEM_PROMPT if standard else SOURCE_SYSTEM_PROMPT
+        if getattr(self.tools, "enabled_actions", None) is not None:
+            template = _without_advice(template, self.tools.actions)
+        action_help = ACTION_HELP if self._show_mappings else _ACTION_HELP_NO_MAPPINGS
+        system = template.format(
             scope=_scope_text(domain, vocabularies),
-            actions="\n".join(ACTION_HELP[a] for a in self.tools.actions),
+            actions="\n".join(action_help[a] for a in self.tools.actions),
         )
         if self.instructions:
             # Appended after formatting: the instructions may contain braces.
@@ -324,7 +423,10 @@ class ConceptSearchAgent:
             vocabularies: Only concepts of these vocabularies qualify.
             initial_candidates: Candidates already retrieved for the text, e.g. by a
                 `TerminologyMapper`. When ``None``, the agent starts with a semantic
-                search on the text (or a lexical search without a retriever).
+                search on the text (or a lexical search without one, or no search
+                when neither is enabled). With tools that hide mappings
+                (``show_mappings=False``), the text each one matched is not shown:
+                it may be the name of a source concept.
             standard: ``False`` searches the concepts of `vocabularies` whether
                 standard or not, e.g. ``vocabularies=["ICD10CM"]`` for an ICD-10-CM
                 code: see `aatm.concept_search.tools`. `vocabularies` is then
@@ -377,23 +479,25 @@ class ConceptSearchAgent:
             for c in candidates:
                 if in_scope(c, domain, vocabularies, standard):
                     seen.setdefault(c.concept_id, c)
+            notice = cut_off_notice(candidates)
             if not candidates:
-                return "No results."
-            return "\n".join(c.line() for c in candidates)
+                return notice or "No results."
+            lines = [c.line() for c in candidates]
+            return "\n".join([*lines, notice] if notice else lines)
 
         # Step 0: the candidates of a plain retrieval, so easy texts need one LLM call.
         if initial_candidates is not None:
             first = list(initial_candidates)
+            if not self._show_mappings:
+                first = [c.model_copy(update={"matched": None}) for c in first]
             label = f"retrieved candidates for {context.text!r}"
             result.trace.append(
                 {"action": "retrieved", "results": [c.short() for c in first]}
             )
-        else:
-            action = (
-                "semantic_search"
-                if self.tools.retriever is not None
-                else "lexical_search"
-            )
+            history.append(f"[{label}]\n{observe(first)}")
+        elif action := next(
+            (a for a in self.tools.actions if a in _TEXT_SEARCHES), None
+        ):
             first = await self._tool(
                 action, context.text, domain, vocabularies, standard
             )
@@ -403,10 +507,12 @@ class ConceptSearchAgent:
                 {
                     "action": action,
                     "query": context.text,
-                    "results": [c.short() for c in first],
+                    **_summary(first),
                 }
             )
-        history.append(f"[{label}]\n{observe(first)}")
+            history.append(f"[{label}]\n{observe(first)}")
+        else:
+            history.append("None yet.")
 
         system = self.system_prompt(domain, vocabularies, standard)
         calls_left = self.max_tool_calls
@@ -491,6 +597,8 @@ class ConceptSearchAgent:
             return f"{step.action} needs a concept_id."
         if step.action == "hierarchy" and step.direction is None:
             return "hierarchy needs a direction: parents or children."
+        if step.action == "hierarchy" and (step.offset or 0) < 0:
+            return "offset must be 0 or more."
         return None
 
     async def _tool(
@@ -528,7 +636,7 @@ class ConceptSearchAgent:
             return (
                 f"{step.action} {query!r}",
                 observe(found),
-                {"query": query, "results": [c.short() for c in found]},
+                {"query": query, **_summary(found)},
             )
         if step.action == "code_lookup":
             code = step.query.strip()  # type: ignore[union-attr]
@@ -538,7 +646,7 @@ class ConceptSearchAgent:
             return (
                 f"code_lookup {code!r}",
                 observe(found),
-                {"query": code, "results": [c.short() for c in found]},
+                {"query": code, **_summary(found)},
             )
         if step.action == "concept_details":
             assert step.concept_id is not None  # checked by _missing_argument
@@ -553,6 +661,9 @@ class ConceptSearchAgent:
         assert step.action == "hierarchy"
         # Checked by _missing_argument.
         assert step.concept_id is not None and step.direction is not None
+        offset = step.offset or 0
+        if offset:
+            extra["offset"] = offset
         found = await asyncio.to_thread(
             self.tools.hierarchy,
             step.concept_id,
@@ -563,12 +674,14 @@ class ConceptSearchAgent:
             **extra,
         )
         return (
-            f"hierarchy {step.direction} of {step.concept_id}",
+            f"hierarchy {step.direction} of {step.concept_id}"
+            + (f" from offset {offset}" if offset else ""),
             observe(found),
             {
                 "concept_id": step.concept_id,
                 "direction": step.direction,
-                "results": [c.short() for c in found],
+                **({"offset": offset} if offset else {}),
+                **_summary(found),
             },
         )
 
@@ -588,7 +701,8 @@ class ConceptSearchAgent:
         specific codes under it, such as an ICD-10-CM category, is rejected once
         with its children listed, which become valid answers: billing needs the
         most specific code. `headers` holds the codes already rejected; chosen
-        again, they are accepted. ``None`` skips the check (no retry left).
+        again, they are accepted. ``None`` skips the check (no retry left), as do
+        tools without hierarchy.
         """
         result.rationale = step.reasoning
         if step.concept_id is None:
@@ -619,30 +733,36 @@ class ConceptSearchAgent:
             and headers is not None
             and candidate.concept_id not in headers
             and self.tools.vocabulary is not None
+            and "hierarchy" in self.tools.actions
         ):
+            found = self.tools.hierarchy(
+                candidate.concept_id,
+                "children",
+                domain,
+                vocabularies,
+                self.top_k,
+                standard=False,
+            )
             children = [
-                c
-                for c in self.tools.hierarchy(
-                    candidate.concept_id,
-                    "children",
-                    domain,
-                    vocabularies,
-                    self.top_k,
-                    standard=False,
-                )
-                if in_scope(c, domain, vocabularies, standard=False)
+                c for c in found if in_scope(c, domain, vocabularies, standard=False)
             ]
             if children:
                 headers.add(candidate.concept_id)
                 for c in children:
                     seen.setdefault(c.concept_id, c)
                 result.concept = None
+                notice = cut_off_notice(found)
                 return (
                     f"{candidate.concept_code} has more specific codes; code to the "
                     "most specific one the text and context support, choosing an "
                     "unspecified one when they don't say (or finish again with "
                     f"{candidate.concept_id} if it must stay):\n"
                     + "\n".join(c.line() for c in children)
+                    + (
+                        f"\n{notice} These are the children of {candidate.concept_id}."
+                        if notice
+                        else ""
+                    )
                 )
         result.concept = candidate
         result.confidence = step.confidence
