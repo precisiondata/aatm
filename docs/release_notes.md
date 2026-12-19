@@ -4,6 +4,15 @@
 
 ### New
 
+- **Vocabulary views** ([#133](https://github.com/precisiondata/aatm/issues/133)):
+  named, restricted copies of the vocabulary, each with its own index and database, to
+  evaluate or train a mapping system without showing it the answers.
+  `aatm view build <yaml>` chooses the vocabularies, the kinds of names to index and the
+  relationships to keep, and leaves out lists of concepts and names. What is left out
+  is absent from the files. Embeddings are copied from an index already built with the
+  same model. `load_view("<name>")` opens a view from Python. `aatm init` and the
+  default index are unchanged. See
+  [Vocabulary views](getting-started/vocabulary_views.md).
 - **Limits on the concept search tools, and notice of incomplete lists**
   ([#134](https://github.com/precisiondata/aatm/issues/134)). When a hierarchy or a
   lexical search finds more concepts than it returns, the agent is told

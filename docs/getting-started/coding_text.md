@@ -221,7 +221,8 @@ result = await agent.search(CodingContext(text="creatinine"), domain="Measuremen
 
 !!! warning "`show_mappings=False` hides text, it doesn't remove data"
     The source names that `aatm init` indexes still affect which concepts a semantic
-    search finds, and the mappings are still in the database.
+    search finds, and the mappings are still in the database. To remove them, build a
+    [vocabulary view](vocabulary_views.md) and give the tools its index and database.
 
 The tools can also be called directly. `lexical_search` and `hierarchy` return a list
 with a `total`, so you can tell when it was cut off and read the next page:

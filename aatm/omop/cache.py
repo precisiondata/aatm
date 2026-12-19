@@ -664,7 +664,8 @@ def vocabulary_fingerprint(path: str | Path) -> Optional[dict[str, Any]]:
     Rebuilding the database from another Athena download changes the
     ``vocabulary_version`` of its vocabularies (e.g. ``"LOINC 2.78"``); adding or
     removing vocabularies changes the list and the size. A database without a
-    ``vocabulary`` table is identified by its size and modification time.
+    ``vocabulary`` table is identified by its size and modification time. The database
+    of a vocabulary view (`aatm.vocabulary_views`) also has the hash in its manifest.
     """
     path = Path(path)
     if not path.exists():
@@ -681,7 +682,16 @@ def vocabulary_fingerprint(path: str | Path) -> Optional[dict[str, Any]]:
     except sqlite3.Error:
         return {"bytes": stat.st_size, "modified": stat.st_mtime_ns}
     digest = hashlib.sha256(_canonical(versions).encode()).hexdigest()[:16]
-    return {"versions": digest, "bytes": stat.st_size}
+    fingerprint = {"versions": digest, "bytes": stat.st_size}
+    # Views of one vocabulary can have the same versions and size: use the file's hash.
+    try:
+        manifest = json.loads(
+            path.with_name("manifest.json").read_text(encoding="utf-8")
+        )
+        fingerprint["view"] = manifest["files"][path.name]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # Not the database of a view.
+    return fingerprint
 
 
 def unchecked_data(identity: Any, _path: str = "") -> list[str]:
