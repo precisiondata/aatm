@@ -877,6 +877,8 @@
       
         
       
+        
+      
     
     
     
@@ -1051,6 +1053,34 @@
     
   
     Coding extracted text
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/vocabulary_views/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vocabulary views
   
 
     
@@ -2112,6 +2142,8 @@
       
         
       
+        
+      
     
     
     
@@ -2314,6 +2346,34 @@
     
   
     Local database utilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/vocabulary_views/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vocabulary views
   
 
     
@@ -2689,6 +2749,24 @@
 <h2 id="unreleased">Unreleased</h2>
 <h3 id="new">New</h3>
 <ul>
+<li><strong>Vocabulary views</strong> (<a href="https://github.com/precisiondata/aatm/issues/133">#133</a>):
+  named, restricted copies of the vocabulary, each with its own index and database, to
+  evaluate or train a mapping system without showing it the answers.
+  <code>aatm view build &lt;yaml&gt;</code> chooses the vocabularies, the kinds of names to index and the
+  relationships to keep, and leaves out lists of concepts and names. What is left out
+  is absent from the files. Embeddings are copied from an index already built with the
+  same model. <code>load_view("&lt;name&gt;")</code> opens a view from Python. <code>aatm init</code> and the
+  default index are unchanged. See
+  <a href="../getting-started/vocabulary_views/">Vocabulary views</a>.</li>
+<li><strong>Limits on the concept search tools, and notice of incomplete lists</strong>
+  (<a href="https://github.com/precisiondata/aatm/issues/134">#134</a>). When a hierarchy or a
+  lexical search finds more concepts than it returns, the agent is told
+  (<code>Showing 20 of 50.</code>), the trace records <code>shown</code> and <code>total</code>, and the list
+  (<code>CandidateList</code>) has a <code>total</code>. <code>hierarchy</code> takes an <code>offset</code>, which the agent can
+  set too, to read the rest. <code>ConceptSearchTools(enabled_actions=[...])</code> keeps only some
+  tools, and <code>show_mappings=False</code> hides mappings and the source names that matched from
+  their output. With the defaults, only the notice is new. See
+  <a href="../getting-started/coding_text/#limiting-the-agents-tools">Limiting the agent's tools</a>.</li>
 <li><strong>Rows from child mentions, linked to their parent's row</strong>
   (<a href="https://github.com/precisiondata/aatm/issues/131">#131</a>). A child entity
   (<code>has_parent: true</code>) can now have an <code>omop</code> block: each child mention becomes a row

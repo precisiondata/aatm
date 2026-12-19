@@ -15,7 +15,7 @@
         <link rel="prev" href="../omop_tables/">
       
       
-        <link rel="next" href="../large_datasets/">
+        <link rel="next" href="../vocabulary_views/">
       
       
         
@@ -879,6 +879,8 @@
       
         
       
+        
+      
     
     
     
@@ -1129,6 +1131,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#limiting-the-agents-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limiting the agent's tools
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#coding-to-classification-vocabularies" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1181,6 +1194,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vocabulary_views/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vocabulary views
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2043,6 +2084,8 @@
       
         
       
+        
+      
     
     
     
@@ -2265,6 +2308,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../reference/vocabulary_views/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vocabulary views
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../reference/vector_db/" class="md-nav__link">
         
   
@@ -2456,6 +2527,17 @@
     <span class="md-ellipsis">
       
         Choosing between the mapper and the agent
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#limiting-the-agents-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limiting the agent's tools
       
     </span>
   </a>
@@ -2748,6 +2830,10 @@ the <code>map</code> source still restrict the answer. Nothing changes in the YA
 </table>
 <p>The answer is checked against the vocabulary: it must be a standard, valid concept of
 the required domain and vocabularies, or the agent is asked again.</p>
+<p>Lexical search and hierarchy return a limited number of concepts. When there are more,
+the agent is told (<code>Showing 20 of 50.</code>) and the trace records <code>shown</code> and <code>total</code>; it
+can read the rest of a hierarchy with <code>offset</code>. To choose which tools the agent has,
+see <a href="#limiting-the-agents-tools">Limiting the agent's tools</a>.</p>
 <p><strong>What you get back.</strong> <code>mappings_dataframe()</code> gains three columns:</p>
 <ul>
 <li><code>rationale</code>: the agent's reason, e.g. <em>"mg/dl is a mass concentration; serum is the
@@ -2853,6 +2939,40 @@ own retriever and model before choosing.</p>
 terminology mapping and a mapper you already configured can use it:
 <code>TerminologyMapper(retriever=..., selector=AgenticSelector("openai/gpt-5-mini"))</code>. In a
 builder, that mapper also receives the context.</p>
+<h3 id="limiting-the-agents-tools">Limiting the agent's tools</h3>
+<p>For an ablation, or to evaluate mapping without showing the agent existing mappings,
+build <code>ConceptSearchTools</code> yourself:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.concept_search</span><span class="w"> </span><span class="kn">import</span> <span class="n">CodingContext</span><span class="p">,</span> <span class="n">ConceptSearchAgent</span><span class="p">,</span> <span class="n">ConceptSearchTools</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">tools</span> <span class="o">=</span> <span class="n">ConceptSearchTools</span><span class="p">(</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="n">vocabulary</span><span class="o">=</span><span class="s2">".aatm/omop.db"</span><span class="p">,</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    <span class="n">enabled_actions</span><span class="o">=</span><span class="p">[</span><span class="s2">"lexical_search"</span><span class="p">,</span> <span class="s2">"concept_details"</span><span class="p">,</span> <span class="s2">"hierarchy"</span><span class="p">],</span>  <span class="c1"># no code_lookup</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="n">show_mappings</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="p">)</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">agent</span> <span class="o">=</span> <span class="n">ConceptSearchAgent</span><span class="p">(</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span> <span class="n">tools</span><span class="p">)</span>
+</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">agent</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="n">CodingContext</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="s2">"creatinine"</span><span class="p">),</span> <span class="n">domain</span><span class="o">=</span><span class="s2">"Measurement"</span><span class="p">)</span>
+</span></code></pre></div>
+<ul>
+<li><strong><code>enabled_actions</code></strong> keeps only the tools listed: <code>semantic_search</code>,
+  <code>lexical_search</code>, <code>code_lookup</code>, <code>concept_details</code>, <code>hierarchy</code>. The others are left
+  out of the agent's prompt and refused when called. <code>None</code> (the default) keeps them
+  all.</li>
+<li><strong><code>show_mappings=False</code></strong> leaves <em>Maps to</em> out of the concept details, returns only
+  the concepts with the code itself from a code lookup, and doesn't show the text that
+  matched when it is the name of another concept.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title"><code>show_mappings=False</code> hides text, it doesn't remove data</p>
+<p>The source names that <code>aatm init</code> indexes still affect which concepts a semantic
+search finds, and the mappings are still in the database. To remove them, build a
+<a href="../vocabulary_views/">vocabulary view</a> and give the tools its index and database.</p>
+</div>
+<p>The tools can also be called directly. <code>lexical_search</code> and <code>hierarchy</code> return a list
+with a <code>total</code>, so you can tell when it was cut off and read the next page:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">children</span> <span class="o">=</span> <span class="n">tools</span><span class="o">.</span><span class="n">hierarchy</span><span class="p">(</span><span class="mi">4324383</span><span class="p">,</span> <span class="s2">"children"</span><span class="p">)</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nb">len</span><span class="p">(</span><span class="n">children</span><span class="p">),</span> <span class="n">children</span><span class="o">.</span><span class="n">total</span>  <span class="c1"># (20, 50)</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">rest</span> <span class="o">=</span> <span class="n">tools</span><span class="o">.</span><span class="n">hierarchy</span><span class="p">(</span><span class="mi">4324383</span><span class="p">,</span> <span class="s2">"children"</span><span class="p">,</span> <span class="n">offset</span><span class="o">=</span><span class="mi">20</span><span class="p">)</span>
+</span></code></pre></div>
 <h3 id="coding-to-classification-vocabularies">Coding to classification vocabularies</h3>
 <p>OMOP <code>*_concept_id</code> columns need standard concepts, so the agent searches standard
 concepts by default. Billing and medical coding need codes of <strong>classification
@@ -2863,15 +2983,15 @@ codes that differ by laterality, episode or "unspecified".</p>
 <p><code>standard=False</code> codes to the valid concepts of the given vocabularies, standard or
 not. New to it? <a href="../quick_start_icd10cm/">Quick start: ICD-10-CM coding</a> goes step by
 step, from a few terms to a whole note.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">AgenticCoder</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">coder</span> <span class="o">=</span> <span class="n">AgenticCoder</span><span class="p">(</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span> <span class="n">standard</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">coded</span> <span class="o">=</span> <span class="n">coder</span><span class="o">.</span><span class="n">code</span><span class="p">(</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    <span class="p">[</span><span class="s2">"type 2 diabetes with hyperglycemia"</span><span class="p">,</span> <span class="s2">"left knee osteoarthritis"</span><span class="p">],</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="n">vocabularies</span><span class="o">=</span><span class="p">[</span><span class="s2">"ICD10CM"</span><span class="p">],</span>  <span class="c1"># required with standard=False</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="p">)</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="p">[(</span><span class="n">c</span><span class="o">.</span><span class="n">concept_code</span><span class="p">,</span> <span class="n">c</span><span class="o">.</span><span class="n">concept_name</span><span class="p">,</span> <span class="n">c</span><span class="o">.</span><span class="n">standard</span><span class="p">)</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">coded</span><span class="p">]</span>
-</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1"># [('E11.65', 'Type 2 diabetes mellitus with hyperglycemia', False), ...]</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">AgenticCoder</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">coder</span> <span class="o">=</span> <span class="n">AgenticCoder</span><span class="p">(</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span> <span class="n">standard</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">coded</span> <span class="o">=</span> <span class="n">coder</span><span class="o">.</span><span class="n">code</span><span class="p">(</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="p">[</span><span class="s2">"type 2 diabetes with hyperglycemia"</span><span class="p">,</span> <span class="s2">"left knee osteoarthritis"</span><span class="p">],</span>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="n">vocabularies</span><span class="o">=</span><span class="p">[</span><span class="s2">"ICD10CM"</span><span class="p">],</span>  <span class="c1"># required with standard=False</span>
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="p">)</span>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="p">[(</span><span class="n">c</span><span class="o">.</span><span class="n">concept_code</span><span class="p">,</span> <span class="n">c</span><span class="o">.</span><span class="n">concept_name</span><span class="p">,</span> <span class="n">c</span><span class="o">.</span><span class="n">standard</span><span class="p">)</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">coded</span><span class="p">]</span>
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="c1"># [('E11.65', 'Type 2 diabetes mellitus with hyperglycemia', False), ...]</span>
 </span></code></pre></div>
 <p><code>standard</code> can also be given per call, <code>coder.code(texts, vocabularies=["ICD10CM"],
 standard=False)</code>, to use one coder for both. What changes:</p>
@@ -2901,38 +3021,38 @@ benchmarks such as ACI-bench (see <code>benchmarks/icd10cm_coding</code>), or
 stores <code>0</code> for a non-standard concept in a <code>*_concept_id</code> column.</p>
 <p>ICD-10-CM codes are added and deleted every year, so report which release you coded
 with:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">sqlite3</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">con</span> <span class="o">=</span> <span class="n">sqlite3</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="s2">".aatm/omop.db"</span><span class="p">)</span>
-</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span>
-</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="s2">"SELECT vocabulary_version FROM vocabulary WHERE vocabulary_id = 'ICD10CM'"</span>
-</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="p">)</span><span class="o">.</span><span class="n">fetchone</span><span class="p">()</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">sqlite3</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">con</span> <span class="o">=</span> <span class="n">sqlite3</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="s2">".aatm/omop.db"</span><span class="p">)</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="s2">"SELECT vocabulary_version FROM vocabulary WHERE vocabulary_id = 'ICD10CM'"</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">)</span><span class="o">.</span><span class="n">fetchone</span><span class="p">()</span>
 </span></code></pre></div>
 <h2 id="writing-your-own-coder">Writing your own coder</h2>
 <p>A coder is any object with a <code>code</code> method that returns one <code>CodedText</code> per text, in
 order (the <code>TextCoder</code> protocol). The builder calls it once per domain and
 vocabularies, with each distinct text once:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">CodedText</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="k">class</span><span class="w"> </span><span class="nc">DictionaryCoder</span><span class="p">:</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span><span class="sd">"""Codes the texts of a local dictionary: text -&gt; concept_id."""</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">concept_ids</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]):</span>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">concept_ids</span> <span class="o">=</span> <span class="n">concept_ids</span>
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>
-</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">code</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">texts</span><span class="p">,</span> <span class="n">domain</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">vocabularies</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>        <span class="k">return</span> <span class="p">[</span>
-</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>            <span class="n">CodedText</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="n">t</span><span class="p">,</span> <span class="n">concept_id</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">concept_ids</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">t</span><span class="o">.</span><span class="n">lower</span><span class="p">()),</span> <span class="n">score</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
-</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>            <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">texts</span>
-</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>        <span class="p">]</span>
-</span><span id="__span-5-15"><a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>
-</span><span id="__span-5-16"><a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>
-</span><span id="__span-5-17"><a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
-</span><span id="__span-5-18"><a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a>    <span class="s2">"lab_results"</span><span class="p">,</span>
-</span><span id="__span-5-19"><a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
-</span><span id="__span-5-20"><a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">DictionaryCoder</span><span class="p">({</span><span class="s2">"hb"</span><span class="p">:</span> <span class="mi">3000963</span><span class="p">,</span> <span class="s2">"creatinine"</span><span class="p">:</span> <span class="mi">3016723</span><span class="p">}),</span>
-</span><span id="__span-5-21"><a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">CodedText</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="k">class</span><span class="w"> </span><span class="nc">DictionaryCoder</span><span class="p">:</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="sd">"""Codes the texts of a local dictionary: text -&gt; concept_id."""</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">concept_ids</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]):</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">concept_ids</span> <span class="o">=</span> <span class="n">concept_ids</span>
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>
+</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">code</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">texts</span><span class="p">,</span> <span class="n">domain</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">vocabularies</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+</span><span id="__span-7-11"><a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>        <span class="k">return</span> <span class="p">[</span>
+</span><span id="__span-7-12"><a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>            <span class="n">CodedText</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="n">t</span><span class="p">,</span> <span class="n">concept_id</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">concept_ids</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">t</span><span class="o">.</span><span class="n">lower</span><span class="p">()),</span> <span class="n">score</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
+</span><span id="__span-7-13"><a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>            <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">texts</span>
+</span><span id="__span-7-14"><a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>        <span class="p">]</span>
+</span><span id="__span-7-15"><a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>
+</span><span id="__span-7-16"><a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>
+</span><span id="__span-7-17"><a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
+</span><span id="__span-7-18"><a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>    <span class="s2">"lab_results"</span><span class="p">,</span>
+</span><span id="__span-7-19"><a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a>    <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span>
+</span><span id="__span-7-20"><a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>    <span class="n">coder</span><span class="o">=</span><span class="n">DictionaryCoder</span><span class="p">({</span><span class="s2">"hb"</span><span class="p">:</span> <span class="mi">3000963</span><span class="p">,</span> <span class="s2">"creatinine"</span><span class="p">:</span> <span class="mi">3016723</span><span class="p">}),</span>
+</span><span id="__span-7-21"><a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a><span class="p">)</span>
 </span></code></pre></div>
 <p>Leave <code>concept_id</code> as <code>None</code> when nothing fits; the builder stores <code>0</code> and reports
 <code>unmapped</code>. You need not fill <code>concept_name</code>, <code>domain_id</code> or <code>standard</code>: the builder
@@ -2949,15 +3069,15 @@ is not cached.</p>
   so <code>cache=True</code> can reuse them. See <a href="#keeping-results-across-runs">custom coders</a> in
   the cache section.</li>
 </ul>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">ContextualDictionaryCoder</span><span class="p">(</span><span class="n">DictionaryCoder</span><span class="p">):</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="n">uses_context</span> <span class="o">=</span> <span class="kc">True</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">code</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">texts</span><span class="p">,</span> <span class="n">domain</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">vocabularies</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">contexts</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>        <span class="c1"># contexts[i].related holds the mention's other values, e.g. {"lab_unit": "g/dL"}</span>
-</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">code</span><span class="p">(</span><span class="n">texts</span><span class="p">,</span> <span class="n">domain</span><span class="p">,</span> <span class="n">vocabularies</span><span class="p">)</span>
-</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>
-</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">cache_identity</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>        <span class="k">return</span> <span class="p">{</span><span class="s2">"coder"</span><span class="p">:</span> <span class="s2">"ContextualDictionaryCoder"</span><span class="p">,</span> <span class="s2">"concept_ids"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">concept_ids</span><span class="p">}</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">ContextualDictionaryCoder</span><span class="p">(</span><span class="n">DictionaryCoder</span><span class="p">):</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="n">uses_context</span> <span class="o">=</span> <span class="kc">True</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">code</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">texts</span><span class="p">,</span> <span class="n">domain</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">vocabularies</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">contexts</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>        <span class="c1"># contexts[i].related holds the mention's other values, e.g. {"lab_unit": "g/dL"}</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">code</span><span class="p">(</span><span class="n">texts</span><span class="p">,</span> <span class="n">domain</span><span class="p">,</span> <span class="n">vocabularies</span><span class="p">)</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">cache_identity</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>        <span class="k">return</span> <span class="p">{</span><span class="s2">"coder"</span><span class="p">:</span> <span class="s2">"ContextualDictionaryCoder"</span><span class="p">,</span> <span class="s2">"concept_ids"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">concept_ids</span><span class="p">}</span>
 </span></code></pre></div>
 <p>The builder checks the coder when it is created: an object that is neither a
 <code>TerminologyMapper</code> nor has a <code>code</code> method (a retriever, a selector, a model name)
@@ -2969,13 +3089,13 @@ wrapped in.</p>
 <p>Coding is usually the most expensive step. Without a cache, every batch and every rerun
 (after a crash, or to rebuild the tables after changing a mapping) pays for the same
 texts again. Turn on the coding cache to store each result on disk and reuse it:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">CodingCache</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="s2">"lab_results"</span><span class="p">,</span> <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span> <span class="n">coder</span><span class="o">=</span><span class="n">coder</span><span class="p">,</span> <span class="n">cache</span><span class="o">=</span><span class="kc">True</span>
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="p">)</span>
-</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="n">tables</span> <span class="o">=</span> <span class="k">await</span> <span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">)</span>
-</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="n">tables</span><span class="o">.</span><span class="n">cache_stats</span>  <span class="c1"># CacheStats(hits=..., misses=..., stored=...), and .hit_rate</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.omop</span><span class="w"> </span><span class="kn">import</span> <span class="n">CodingCache</span><span class="p">,</span> <span class="n">OmopExtractionPipeline</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">pipeline</span> <span class="o">=</span> <span class="n">OmopExtractionPipeline</span><span class="p">(</span>
+</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>    <span class="s2">"lab_results"</span><span class="p">,</span> <span class="n">model_id</span><span class="o">=</span><span class="s2">"openai/gpt-5-mini"</span><span class="p">,</span> <span class="n">coder</span><span class="o">=</span><span class="n">coder</span><span class="p">,</span> <span class="n">cache</span><span class="o">=</span><span class="kc">True</span>
+</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="p">)</span>
+</span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="n">tables</span> <span class="o">=</span> <span class="k">await</span> <span class="n">pipeline</span><span class="p">(</span><span class="n">notes</span><span class="p">)</span>
+</span><span id="__span-9-7"><a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="n">tables</span><span class="o">.</span><span class="n">cache_stats</span>  <span class="c1"># CacheStats(hits=..., misses=..., stored=...), and .hit_rate</span>
 </span></code></pre></div>
 <table>
 <thead>
@@ -3034,17 +3154,17 @@ run that stops partway keeps what it paid for.</p>
 <p><strong>Size.</strong> By default the cache grows without limit. Set <code>max_entries</code> (results kept) or
 <code>max_bytes</code> (bytes of results kept; the file is somewhat larger) to cap it. When a write
 goes over a limit, the entries used least recently are deleted first:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">cache</span> <span class="o">=</span> <span class="n">CodingCache</span><span class="p">(</span><span class="s2">".aatm/coding_cache.db"</span><span class="p">,</span> <span class="n">max_entries</span><span class="o">=</span><span class="mi">1_000_000</span><span class="p">,</span> <span class="n">max_bytes</span><span class="o">=</span><span class="mi">2</span> <span class="o">*</span> <span class="mi">1024</span><span class="o">**</span><span class="mi">3</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">cache</span> <span class="o">=</span> <span class="n">CodingCache</span><span class="p">(</span><span class="s2">".aatm/coding_cache.db"</span><span class="p">,</span> <span class="n">max_entries</span><span class="o">=</span><span class="mi">1_000_000</span><span class="p">,</span> <span class="n">max_bytes</span><span class="o">=</span><span class="mi">2</span> <span class="o">*</span> <span class="mi">1024</span><span class="o">**</span><span class="mi">3</span><span class="p">)</span>
 </span></code></pre></div>
 <p><strong>Clearing.</strong> Delete everything and shrink the file, or one coder's entries:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">cache</span><span class="o">.</span><span class="n">info</span><span class="p">()</span>   <span class="c1"># entries, size on disk, and the coders they belong to</span>
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">cache</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>  <span class="c1"># everything</span>
-</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">cache</span><span class="o">.</span><span class="n">clear</span><span class="p">(</span><span class="n">coder</span><span class="o">=</span><span class="s2">"&lt;hash from info()&gt;"</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">cache</span><span class="o">.</span><span class="n">info</span><span class="p">()</span>   <span class="c1"># entries, size on disk, and the coders they belong to</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">cache</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>  <span class="c1"># everything</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">cache</span><span class="o">.</span><span class="n">clear</span><span class="p">(</span><span class="n">coder</span><span class="o">=</span><span class="s2">"&lt;hash from info()&gt;"</span><span class="p">)</span>
 </span></code></pre></div>
 <p>or from the command line:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>aatm<span class="w"> </span>cache<span class="w"> </span>info
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>aatm<span class="w"> </span>cache<span class="w"> </span>clear<span class="w">            </span><span class="c1"># asks for confirmation; --yes to skip it</span>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>aatm<span class="w"> </span>cache<span class="w"> </span>clear<span class="w"> </span>--coder<span class="w"> </span>&lt;hash&gt;
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>aatm<span class="w"> </span>cache<span class="w"> </span>info
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>aatm<span class="w"> </span>cache<span class="w"> </span>clear<span class="w">            </span><span class="c1"># asks for confirmation; --yes to skip it</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>aatm<span class="w"> </span>cache<span class="w"> </span>clear<span class="w"> </span>--coder<span class="w"> </span>&lt;hash&gt;
 </span></code></pre></div>
 <div class="admonition warning">
 <p class="admonition-title">Rebuilt data the cache cannot see</p>
@@ -3071,9 +3191,9 @@ hosted API and 4 with a local server, unless you set <code>max_concurrency</code
 datasets, or a provider quota you must stay under, set limits once before the run;
 they cover extraction and coding together, and a run derives its extraction
 concurrency from them:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.llm</span><span class="w"> </span><span class="kn">import</span> <span class="n">set_rate_limits</span>
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
-</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">set_rate_limits</span><span class="p">(</span><span class="s2">"openai"</span><span class="p">,</span> <span class="n">max_concurrency</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">requests_per_minute</span><span class="o">=</span><span class="mi">5000</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aatm.llm</span><span class="w"> </span><span class="kn">import</span> <span class="n">set_rate_limits</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="n">set_rate_limits</span><span class="p">(</span><span class="s2">"openai"</span><span class="p">,</span> <span class="n">max_concurrency</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">requests_per_minute</span><span class="o">=</span><span class="mi">5000</span><span class="p">)</span>
 </span></code></pre></div>
 <p>See <a href="../quick_start_extraction/#rate-limits-and-retries-optional">Rate limits and retries</a>
 for every option.</p>
@@ -3131,13 +3251,13 @@ for every option.</p>
         
         
           
-          <a href="../large_datasets/" class="md-footer__link md-footer__link--next" aria-label="Next: Processing large datasets">
+          <a href="../vocabulary_views/" class="md-footer__link md-footer__link--next" aria-label="Next: Vocabulary views">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Processing large datasets
+                Vocabulary views
               </div>
             </div>
             <div class="md-footer__button md-icon">

@@ -960,6 +960,8 @@
       
         
       
+        
+      
     
     
     
@@ -1134,6 +1136,34 @@
     
   
     Coding extracted text
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vocabulary_views/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vocabulary views
   
 
     
@@ -2004,6 +2034,8 @@
       
         
       
+        
+      
     
     
     
@@ -2206,6 +2238,34 @@
     
   
     Local database utilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/vocabulary_views/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vocabulary views
   
 
     
@@ -2516,9 +2576,11 @@ project root.</p>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>├── config.yaml             # the embedding model and vector database built, used as defaults
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>├── chroma_vector_dbs/      # one local search index per embedding model
 </span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>│   └── &lt;model&gt;/
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>├── datasets/               # the expressions the indexes are built from
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>├── downloads/              # Athena bundles fetched by aatm init --vocab-zip
-</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>└── coding_cache.db         # coding results, with cache=True (OMOP runs)
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>├── views/                  # vocabulary views, from aatm view build
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│   └── &lt;name&gt;/             # index/, omop.db and manifest.json
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>├── datasets/               # the expressions the indexes are built from
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>├── downloads/              # Athena bundles fetched by aatm init --vocab-zip
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>└── coding_cache.db         # coding results, with cache=True (OMOP runs)
 </span></code></pre></div>
 <p>With <code>AATM_VECTOR_DB=cloud</code>, <code>pinecone</code> or <code>pgvector</code>, the search indexes live in
 Chroma Cloud, Pinecone or PostgreSQL instead of <code>chroma_vector_dbs/</code> (see
