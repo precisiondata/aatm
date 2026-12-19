@@ -886,6 +886,37 @@ class PgVectorStore(VectorStore):
         )
         return {row[0] for row in rows}
 
+    def get(self, ids: Sequence[str]) -> dict[str, tuple[str | None, Any]]:
+        """Return the document and the embedding of each of `ids` that is stored."""
+        if not ids:
+            return {}
+        rows = self._conn().execute(
+            f"SELECT id, document, embedding FROM {self.table} WHERE id = ANY(%s)",
+            (list(ids),),
+        )
+        # pgvector-python returns a `Vector`, or an array before it had one.
+        return {
+            row[0]: (
+                row[1],
+                row[2].to_numpy() if hasattr(row[2], "to_numpy") else row[2],
+            )
+            for row in rows
+        }
+
+    def find_documents(self, documents: Sequence[str]) -> dict[str, str]:
+        """Return the ID of a row for each of `documents` that is stored.
+
+        Reads the whole table once: documents have no index.
+        """
+        if not documents:
+            return {}
+        rows = self._conn().execute(
+            f"SELECT document, min(id) FROM {self.table} "
+            "WHERE document = ANY(%s) GROUP BY document",
+            (list(documents),),
+        )
+        return dict(rows.fetchall())
+
     def write(
         self,
         ids: Sequence[str],

@@ -767,6 +767,7 @@ def test_the_manifest(project, tmp_path):
         "source_vocabularies": [],
         "names": ["standard_concept", "standard_concept_synonym"],
         "relationships": ["Is a", "Subsumes"],
+        "vector_db": "local",
     }
     assert manifest["vocabulary_versions"] == {"SNOMED": "SNOMED v1"}
     assert manifest["embedding"]["model"] == MODEL
