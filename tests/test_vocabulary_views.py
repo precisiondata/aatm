@@ -535,13 +535,14 @@ def test_the_database_is_closed_after_the_build(project):
     gc.collect()
     gc.disable()
     try:
-        before = {id(con) for con in (kept := connections())}
+        # Kept, so that no new connection gets the id of an old one.
+        kept = connections()
+        before = {id(con) for con in kept}
         build_view(config())
         for con in connections():
             if id(con) not in before:
                 with pytest.raises(sqlite3.ProgrammingError, match="closed"):
                     con.execute("SELECT 1")
-        del kept
     finally:
         gc.enable()
 
