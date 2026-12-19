@@ -22,13 +22,19 @@ from aatm.concept_search.agent import (
     ConceptSearchAgent,
     ConceptSearchResult,
 )
-from aatm.concept_search.tools import Candidate, ConceptSearchTools, VocabularySearch
+from aatm.concept_search.tools import (
+    Candidate,
+    CandidateList,
+    ConceptSearchTools,
+    VocabularySearch,
+)
 
 __all__ = [
     "CONFIDENCE_SCORES",
     "AgentStep",
     "AgenticSelector",
     "Candidate",
+    "CandidateList",
     "CodingContext",
     "ConceptSearchAgent",
     "ConceptSearchResult",

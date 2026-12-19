@@ -9,6 +9,7 @@ version. For how to use the commands together, see the
 |---|---|
 | Setup | [`aatm init`](#aatm-init), [`aatm doctor`](#aatm-doctor), [`aatm index-vocab`](#aatm-index-vocab), [`aatm vector-db check`](#aatm-vector-db-check), [`aatm vector-db upload`](#aatm-vector-db-upload) |
 | Clinical notes to OMOP tables | [`aatm omop run`](#aatm-omop-run), [`aatm omop status`](#aatm-omop-status), [`aatm omop failures`](#aatm-omop-failures), [`aatm omop rebuild`](#aatm-omop-rebuild), [`aatm omop pilot log`](#aatm-omop-pilot-log), [`aatm omop pilot compare`](#aatm-omop-pilot-compare), [`aatm cache info`](#aatm-cache-info), [`aatm cache clear`](#aatm-cache-clear) |
+| Vocabulary views | [`aatm view build`](#aatm-view-build) |
 | Entity definitions | [`aatm schema`](#aatm-schema) |
 | Terminology mapping | [`aatm map`](#aatm-map), [`aatm search-ui`](#aatm-search-ui), [`aatm serve`](#aatm-serve) |
 
@@ -44,6 +45,7 @@ $ aatm [OPTIONS] COMMAND [ARGS]...
 * `index-vocab`: Index the vocabulary database, so code and...
 * `schema`: Write the JSON Schema of entity definition...
 * `vector-db`: Check the vector database settings or...
+* `view`: Build vocabulary views: restricted copies...
 * `cache`: Inspect or clear the coding cache...
 * `omop`: Run, rebuild and inspect OMOP extraction runs
 
@@ -248,6 +250,46 @@ $ aatm vector-db upload [OPTIONS]
 * `--batch-size INTEGER`: Rows per write. Capped at Chroma Cloud&#x27;s maximum batch size; split into requests within Pinecone&#x27;s limits.
 * `--to TEXT`: Destination: &#x27;cloud&#x27; (Chroma Cloud), &#x27;pinecone&#x27; or &#x27;pgvector&#x27;.  [default: cloud]
 * `--ids-file PATH`: Only upload the rows whose IDs this file lists, one per line, e.g. a subset that fits a free plan.
+* `--help`: Show this message and exit.
+
+### `aatm view`
+
+Build vocabulary views: restricted copies of the vocabulary and its index
+
+**Usage**:
+
+```console
+$ aatm view [OPTIONS] COMMAND [ARGS]...
+```
+
+**Options**:
+
+* `--help`: Show this message and exit.
+
+**Commands**:
+
+* `build`: Build a vocabulary view from a YAML file,...
+
+#### `aatm view build`
+
+Build a vocabulary view from a YAML file, without asking questions
+
+**Usage**:
+
+```console
+$ aatm view build [OPTIONS] YAML
+```
+
+**Arguments**:
+
+* `YAML`: The view&#x27;s settings.  [required]
+
+**Options**:
+
+* `--overwrite`: Replace the view if it exists.
+* `-e, --embedding-model TEXT`: Embedding model of the index. Overrides the YAML file; by default, the model of the local index built last.
+* `--vocab-db PATH`: The vocabulary database to copy from.  [default: (.aatm/omop.db)]
+* `--reuse-from PATH`: Folder of a local index to copy embeddings from. By default, the one &#x27;aatm init&#x27; built for the model.
 * `--help`: Show this message and exit.
 
 ### `aatm cache`

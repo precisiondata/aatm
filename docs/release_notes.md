@@ -4,6 +4,24 @@
 
 ### New
 
+- **Vocabulary views** ([#133](https://github.com/precisiondata/aatm/issues/133)):
+  named, restricted copies of the vocabulary, each with its own index and database, to
+  evaluate or train a mapping system without showing it the answers.
+  `aatm view build <yaml>` chooses the vocabularies, the kinds of names to index and the
+  relationships to keep, and leaves out lists of concepts and names. What is left out
+  is absent from the files. Embeddings are copied from an index already built with the
+  same model. `load_view("<name>")` opens a view from Python. `aatm init` and the
+  default index are unchanged. See
+  [Vocabulary views](getting-started/vocabulary_views.md).
+- **Limits on the concept search tools, and notice of incomplete lists**
+  ([#134](https://github.com/precisiondata/aatm/issues/134)). When a hierarchy or a
+  lexical search finds more concepts than it returns, the agent is told
+  (`Showing 20 of 50.`), the trace records `shown` and `total`, and the list
+  (`CandidateList`) has a `total`. `hierarchy` takes an `offset`, which the agent can
+  set too, to read the rest. `ConceptSearchTools(enabled_actions=[...])` keeps only some
+  tools, and `show_mappings=False` hides mappings and the source names that matched from
+  their output. With the defaults, only the notice is new. See
+  [Limiting the agent's tools](getting-started/coding_text.md#limiting-the-agents-tools).
 - **Rows from child mentions, linked to their parent's row**
   ([#131](https://github.com/precisiondata/aatm/issues/131)). A child entity
   (`has_parent: true`) can now have an `omop` block: each child mention becomes a row

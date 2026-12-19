@@ -12,6 +12,8 @@ project root.
 ├── config.yaml             # the embedding model and vector database built, used as defaults
 ├── chroma_vector_dbs/      # one local search index per embedding model
 │   └── <model>/
+├── views/                  # vocabulary views, from aatm view build
+│   └── <name>/             # index/, omop.db and manifest.json
 ├── datasets/               # the expressions the indexes are built from
 ├── downloads/              # Athena bundles fetched by aatm init --vocab-zip
 └── coding_cache.db         # coding results, with cache=True (OMOP runs)

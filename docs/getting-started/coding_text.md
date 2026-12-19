@@ -125,6 +125,11 @@ the `map` source still restrict the answer. Nothing changes in the YAML.
 The answer is checked against the vocabulary: it must be a standard, valid concept of
 the required domain and vocabularies, or the agent is asked again.
 
+Lexical search and hierarchy return a limited number of concepts. When there are more,
+the agent is told (`Showing 20 of 50.`) and the trace records `shown` and `total`; it
+can read the rest of a hierarchy with `offset`. To choose which tools the agent has,
+see [Limiting the agent's tools](#limiting-the-agents-tools).
+
 **What you get back.** `mappings_dataframe()` gains three columns:
 
 - `rationale`: the agent's reason, e.g. *"mg/dl is a mass concentration; serum is the
@@ -188,6 +193,45 @@ The agent is also available as the selector of a `TerminologyMapper`, so CSV
 terminology mapping and a mapper you already configured can use it:
 `TerminologyMapper(retriever=..., selector=AgenticSelector("openai/gpt-5-mini"))`. In a
 builder, that mapper also receives the context.
+
+### Limiting the agent's tools
+
+For an ablation, or to evaluate mapping without showing the agent existing mappings,
+build `ConceptSearchTools` yourself:
+
+```python
+from aatm.concept_search import CodingContext, ConceptSearchAgent, ConceptSearchTools
+
+tools = ConceptSearchTools(
+    vocabulary=".aatm/omop.db",
+    enabled_actions=["lexical_search", "concept_details", "hierarchy"],  # no code_lookup
+    show_mappings=False,
+)
+agent = ConceptSearchAgent("openai/gpt-5-mini", tools)
+result = await agent.search(CodingContext(text="creatinine"), domain="Measurement")
+```
+
+- **`enabled_actions`** keeps only the tools listed: `semantic_search`,
+  `lexical_search`, `code_lookup`, `concept_details`, `hierarchy`. The others are left
+  out of the agent's prompt and refused when called. `None` (the default) keeps them
+  all.
+- **`show_mappings=False`** leaves *Maps to* out of the concept details, returns only
+  the concepts with the code itself from a code lookup, and doesn't show the text that
+  matched when it is the name of another concept.
+
+!!! warning "`show_mappings=False` hides text, it doesn't remove data"
+    The source names that `aatm init` indexes still affect which concepts a semantic
+    search finds, and the mappings are still in the database. To remove them, build a
+    [vocabulary view](vocabulary_views.md) and give the tools its index and database.
+
+The tools can also be called directly. `lexical_search` and `hierarchy` return a list
+with a `total`, so you can tell when it was cut off and read the next page:
+
+```python
+children = tools.hierarchy(4324383, "children")
+len(children), children.total  # (20, 50)
+rest = tools.hierarchy(4324383, "children", offset=20)
+```
 
 ### Coding to classification vocabularies
 

@@ -38,6 +38,10 @@ The CLI is responsible for orchestrating high-level workflows such as:
     Check whether local models can use a GPU and print the commands that
     enable it.
 
+- `view build`:
+    Build a vocabulary view, a restricted copy of the vocabulary and its
+    index (see `aatm.vocabulary_views`).
+
 - `schema`:
     Write the JSON Schema of entity definition files, for autocompletion
     and inline errors in editors.
@@ -2059,6 +2063,91 @@ def vector_db_upload(
     except ValueError as e:
         console.print(f"[yellow]OOPS![/yellow] {e}")
         raise typer.Exit(code=1)
+
+
+view_app = typer.Typer(
+    help="Build vocabulary views: restricted copies of the vocabulary and its index"
+)
+app.add_typer(view_app, name="view")
+
+
+@view_app.callback()
+def view_main() -> None:
+    """Build vocabulary views: restricted copies of the vocabulary and its index"""
+    # A callback keeps `build` a subcommand while it is the only one.
+
+
+@view_app.command(
+    "build", help="Build a vocabulary view from a YAML file, without asking questions"
+)
+def view_build(
+    config_path: Annotated[
+        Path, typer.Argument(metavar="YAML", help="The view's settings.")
+    ],
+    overwrite: Annotated[
+        bool, typer.Option("--overwrite", help="Replace the view if it exists.")
+    ] = False,
+    embedding_model: Annotated[
+        Optional[str],
+        typer.Option(
+            "--embedding-model",
+            "-e",
+            help=(
+                "Embedding model of the index. Overrides the YAML file; by default, "
+                "the model of the local index built last."
+            ),
+        ),
+    ] = None,
+    vocab_db: Annotated[
+        Path,
+        typer.Option(
+            "--vocab-db",
+            help="The vocabulary database to copy from.",
+            show_default=".aatm/omop.db",
+        ),
+    ] = Path(".aatm/omop.db"),
+    reuse_from: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--reuse-from",
+            help=(
+                "Folder of a local index to copy embeddings from. By default, the one "
+                "'aatm init' built for the model."
+            ),
+        ),
+    ] = None,
+) -> None:
+    """Build a vocabulary view, see `aatm.vocabulary_views`.
+
+    Raises:
+        typer.Exit: With code 1 when the view can't be built.
+    """
+    import json
+
+    from aatm.vocabulary_views import build_view
+
+    try:
+        path = build_view(
+            config_path,
+            overwrite=overwrite,
+            embedding_model=embedding_model,
+            vocabulary=vocab_db,
+            reuse_from=reuse_from,
+        )
+    except ValueError as error:
+        console.print(
+            str(error), style="red", markup=False, highlight=False, soft_wrap=True
+        )
+        raise typer.Exit(code=1) from None
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+    index, rows = manifest["index"], manifest["database"]["rows"]
+    console.print(
+        f"Built {path}: {rows['concept']:,} concepts, {index['records']:,} indexed "
+        f"names ({index['embeddings_reused']:,} embeddings reused, "
+        f"{index['embeddings_computed']:,} computed).",
+        highlight=False,
+        soft_wrap=True,
+    )
 
 
 cache_app = typer.Typer(

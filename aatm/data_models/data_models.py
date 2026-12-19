@@ -69,6 +69,8 @@ class ExpressionOrigin(Enum):
     NON_STANDARD_CONCEPT_SYNONYM = "mapped_non_standard_concept_synonym"
     SOURCE_CONCEPT = "source_concept"
     """A concept of a source vocabulary that maps to no indexed standard concept."""
+    SOURCE_CONCEPT_SYNONYM = "source_concept_synonym"
+    """A synonym of such a concept, in a vocabulary view (`aatm.vocabulary_views`)."""
 
 
 class StandardVocabulary(Enum):
