@@ -2074,7 +2074,6 @@ app.add_typer(view_app, name="view")
 @view_app.callback()
 def view_main() -> None:
     """Build vocabulary views: restricted copies of the vocabulary and its index"""
-    # A callback keeps `build` a subcommand while it is the only one.
 
 
 @view_app.command(
@@ -2098,6 +2097,16 @@ def view_build(
             ),
         ),
     ] = None,
+    vector_db: Annotated[
+        Optional[str],
+        typer.Option(
+            "--vector-db",
+            help=(
+                "Where to keep the index: 'local' or 'pgvector' (a new table in the "
+                "database of AATM_PG_DSN). Overrides the YAML file; by default, local."
+            ),
+        ),
+    ] = None,
     vocab_db: Annotated[
         Path,
         typer.Option(
@@ -2107,12 +2116,13 @@ def view_build(
         ),
     ] = Path(".aatm/omop.db"),
     reuse_from: Annotated[
-        Optional[Path],
+        Optional[str],
         typer.Option(
             "--reuse-from",
             help=(
-                "Folder of a local index to copy embeddings from. By default, the one "
-                "'aatm init' built for the model."
+                "Index to copy embeddings from: the folder of a local index or of "
+                "another view, or 'pgvector' for the one 'aatm init' built in "
+                "PostgreSQL. By default, the one 'aatm init' built for the model."
             ),
         ),
     ] = None,
@@ -2131,6 +2141,7 @@ def view_build(
             config_path,
             overwrite=overwrite,
             embedding_model=embedding_model,
+            vector_db=vector_db,  # type: ignore[arg-type] # checked by build_view
             vocabulary=vocab_db,
             reuse_from=reuse_from,
         )
@@ -2148,6 +2159,30 @@ def view_build(
         highlight=False,
         soft_wrap=True,
     )
+
+
+@view_app.command("delete", help="Delete a vocabulary view, and its PostgreSQL table")
+def view_delete(
+    name: Annotated[str, typer.Argument(help="The view's name.")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
+) -> None:
+    """Delete a vocabulary view, see `aatm.vocabulary_views.delete_view`.
+
+    Raises:
+        typer.Exit: With code 1 when the view can't be deleted.
+    """
+    from aatm.vocabulary_views import delete_view
+
+    if not yes:
+        typer.confirm(f"Delete the view '{name}'?", abort=True)
+    try:
+        delete_view(name)
+    except ValueError as error:
+        console.print(
+            str(error), style="red", markup=False, highlight=False, soft_wrap=True
+        )
+        raise typer.Exit(code=1) from None
+    console.print(f"Deleted the view '{name}'.", highlight=False)
 
 
 cache_app = typer.Typer(

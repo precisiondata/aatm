@@ -390,7 +390,24 @@ def _load_pgvector_retriever(
     spec: ChromaRetrieverModelSpec, **retriever_kwargs: Any
 ) -> PgVectorRetriever:
     """Open a model's PostgreSQL table (checked to be built) and return a retriever."""
-    connection, table_name = spec.pgvector_location()
+    return load_pgvector_table(spec.name, *spec.pgvector_location(), **retriever_kwargs)
+
+
+def load_pgvector_table(
+    model_name: str,
+    connection: PgVectorConnection,
+    table_name: str,
+    **retriever_kwargs: Any,
+) -> PgVectorRetriever:
+    """Return a retriever over an index table, whatever its name.
+
+    Args:
+        model_name: Registry name of the embedding model the table was built with.
+        connection: The PostgreSQL database.
+        table_name: The table.
+        **retriever_kwargs: Passed on to the retriever.
+    """
+    spec = CHROMADB_RETRIEVER_MODEL_REGISTRY[model_name]
     store = connection.open_store(table_name)
     model_kwargs = _query_model_kwargs(spec, store.index_metadata(), table_name)
     return PgVectorRetriever(
