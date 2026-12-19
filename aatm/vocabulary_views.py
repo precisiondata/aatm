@@ -36,6 +36,10 @@ A view is a folder, ``.aatm/views/<name>/``, with ``index/`` (a local ChromaDB
 database), ``omop.db`` and ``manifest.json``. It is built from the vocabulary database
 of ``aatm init``, and its embeddings are copied from an index already built with the
 same model when there is one.
+
+With ``vector_db: pgvector``, the index is a new PostgreSQL table instead. It holds only
+the view's names, but it can be next to the table of ``aatm init``, which the same login
+can read.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ import json
 import os
 import pickle
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -60,7 +65,7 @@ from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Literal, Optional, get_args
+from typing import TYPE_CHECKING, Any, Literal, Optional, Protocol, get_args
 
 import numpy as np
 import pandas as pd
@@ -75,6 +80,9 @@ from aatm.data_models.data_models import (
 )
 from aatm.logs import get_logger
 from aatm.omop.vocabulary import DEFAULT_VOCABULARY_DB, index_vocabulary_database
+
+if TYPE_CHECKING:
+    from aatm.vector_db import PgVectorConnection
 
 logger = get_logger(__name__)
 
@@ -100,6 +108,12 @@ standard concepts of ``standard_vocabularies`` (the targets of a mapping);
 ``source_concept`` and ``source_concept_synonym`` those of the other concepts, of
 ``source_vocabularies``.
 """
+
+ViewVectorDb = Literal["local", "pgvector"]
+"""Where the index of a view can be."""
+
+PGVECTOR = "pgvector"
+"""As ``reuse_from``: the index ``aatm init`` built in PostgreSQL."""
 
 _STANDARD_KINDS = ("standard_concept", "standard_concept_synonym")
 _SOURCE_KINDS = ("source_concept", "source_concept_synonym")
@@ -152,7 +166,11 @@ class ViewConfig(BaseModel):
         exclude_concepts: File with the concept ids to leave out, one per line.
         exclude_names: File with the names to leave out, one per line.
         embedding_model: Embedding model of the index, by its registry name. Defaults
-            to the model of the local index built last.
+            to the model of the local index built last or, without one, of the
+            PostgreSQL index if ``AATM_VECTOR_DB`` is ``pgvector``.
+        vector_db: Where to keep the index: ``local`` (ChromaDB files in the view's
+            folder) or ``pgvector`` (a new table in the PostgreSQL database of
+            ``AATM_PG_DSN``). ``AATM_VECTOR_DB`` doesn't change it.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -165,6 +183,7 @@ class ViewConfig(BaseModel):
     exclude_concepts: Optional[Path] = None
     exclude_names: Optional[Path] = None
     embedding_model: Optional[str] = None
+    vector_db: ViewVectorDb = "local"
 
     @field_validator("name")
     @classmethod
@@ -689,66 +708,199 @@ def _built_index(spec: Any) -> Path:
     return Path(spec.chromadb_path)
 
 
+class _Source(Protocol):
+    """An index to copy embeddings from. It is only read."""
+
+    metadata: dict[str, Any]
+    """What is recorded on the index, e.g. its precision."""
+
+    def get(self, ids: list[str]) -> dict[str, tuple[Optional[str], Any]]:
+        """The name and the embedding of each record there is."""
+
+    def find(self, names: set[str]) -> dict[str, str]:
+        """The id of a record for each of `names` there is."""
+
+    def close(self) -> None:
+        """Close the files or the connection."""
+
+
+class _NoIndex(Exception):
+    """There is no index to copy from here; says why."""
+
+
+class _ChromaSource:
+    """The ChromaDB index in a folder."""
+
+    def __init__(self, path: Path, collection: str):
+        from aatm.local_database_utils import get_existing_collection
+        from aatm.vector_db import ChromaConnection
+
+        # Opening a client would create the database.
+        if not (path / "chroma.sqlite3").exists():
+            raise _NoIndex("there is no index")
+        self.client = ChromaConnection.local(str(path.resolve())).client()
+        self.collection: Any = get_existing_collection(self.client, collection)
+        if self.collection is None:
+            self.close()
+            raise _NoIndex(f"it has no collection '{collection}'")
+        self.metadata = dict(self.collection.metadata or {})
+
+    def get(self, ids: list[str]) -> dict[str, tuple[Optional[str], Any]]:
+        page = self.collection.get(ids=ids, include=["embeddings", "documents"])
+        return dict(zip(page["ids"], zip(page["documents"], page["embeddings"])))
+
+    def find(self, names: set[str]) -> dict[str, str]:
+        # Reads every name until all are found: ChromaDB has no index of them.
+        found: dict[str, str] = {}
+        for offset in range(0, self.collection.count(), _SCAN_PAGE):
+            page = self.collection.get(
+                limit=_SCAN_PAGE, offset=offset, include=["documents"]
+            )
+            for i, document in zip(page["ids"], page["documents"]):
+                if document in names:
+                    found.setdefault(document, i)
+            if len(found) == len(names):
+                break
+        return found
+
+    def close(self) -> None:
+        self.collection = None
+        _close_client(self.client)
+
+
+class _PgSource:
+    """An index table in PostgreSQL."""
+
+    def __init__(self, connection: PgVectorConnection, table: str):
+        from aatm.pgvector_store import pg_table_exists
+
+        if not pg_table_exists(connection.dsn, table):
+            raise _NoIndex("there is no such table")
+        self.store = connection.open_store(table)
+        self.metadata = self.store.index_metadata()
+
+    def get(self, ids: list[str]) -> dict[str, tuple[Optional[str], Any]]:
+        return self.store.get(ids)
+
+    def find(self, names: set[str]) -> dict[str, str]:
+        return self.store.find_documents(list(names))
+
+    def close(self) -> None:
+        self.store.close()
+
+
+def _open_built_index(spec: Any) -> Optional[_Source]:
+    """Open the index ``aatm init`` built for the model, or return ``None``.
+
+    The local one or, if it can't be used, the one in PostgreSQL when
+    ``AATM_VECTOR_DB`` is ``pgvector``.
+    """
+    from aatm.vector_db import resolve_vector_db_mode
+
+    path = _built_index(spec)
+    try:
+        return _open_source(spec, path)
+    except _NoIndex as e:
+        problem = f"{path}: {e}"
+    if resolve_vector_db_mode(None) == PGVECTOR:
+        # A server that can't be reached is an error: without the index it has, every
+        # name would be embedded again, which can cost money.
+        try:
+            return _open_source(spec, PGVECTOR)
+        except _NoIndex as e:
+            problem += f"; {_pg_table_text(*spec.pgvector_location())}: {e}"
+    logger.warning(
+        f"No embeddings to reuse for {spec.name} in {problem}. Every name is embedded"
+    )
+    return None
+
+
+def _pg_table_text(connection: PgVectorConnection, table: str) -> str:
+    return f"table '{table}' of PostgreSQL ({connection.location()})"
+
+
+def _open_source(spec: Any, place: str | Path) -> _Source:
+    """Open an index if its embeddings can be mixed with new ones.
+
+    Args:
+        spec: The registry entry of the embedding model.
+        place: The folder of a local index or of a view, or `PGVECTOR`.
+
+    Raises:
+        _NoIndex: If there is no index, or its embeddings are not those of the model.
+    """
+    from aatm.precision import COLLECTION_DTYPE_KEY, requested_embedding_dtype
+    from aatm.vector_db import PgVectorConnection
+
+    source: _Source
+    if place == PGVECTOR:
+        source = _PgSource(*spec.pgvector_location())
+    else:
+        path = Path(place)
+        manifest = _read_manifest(path)
+        if manifest is None:
+            source = _ChromaSource(path, spec.collection_name)
+        else:
+            if manifest["embedding"]["model"] != spec.name:
+                raise _NoIndex(f"its model is {manifest['embedding']['model']}")
+            if table := _view_table(manifest):
+                source = _PgSource(PgVectorConnection.from_env(), table)
+            else:
+                source = _ChromaSource(path / INDEX_DIR, spec.collection_name)
+
+    if getattr(spec.embedding_function_cls, "is_local", False):
+        dtype = source.metadata.get(COLLECTION_DTYPE_KEY)
+        requested = requested_embedding_dtype(None)
+        problem = None
+        if dtype is None:
+            problem = "it doesn't record its embedding precision"
+        elif requested is not None and requested != dtype:
+            problem = f"its embedding precision is {dtype}, not {requested}"
+        if problem is not None:
+            source.close()
+            raise _NoIndex(problem)
+    return source
+
+
 @dataclass
 class _Embeddings:
     """Where a view's embeddings come from: an existing index, then the model.
 
     Attributes:
         spec: The registry entry of the embedding model.
-        client: The client of the index to copy embeddings from, if any.
-        collection: Its collection.
+        source: The index to copy embeddings from, if any.
         model_kwargs: The precision and prompts to embed with: those of the index when
             there is one.
-        index_metadata: What to record on the view's collection.
+        index_metadata: What to record on the view's index.
     """
 
     spec: Any
-    client: Any = None
-    collection: Any = None
+    source: Optional[_Source] = None
     model_kwargs: dict[str, Any] = field(default_factory=dict)
     index_metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def open(cls, spec: Any, reuse_from: Optional[Path]) -> _Embeddings:
+    def open(cls, spec: Any, reuse_from: str | Path | None) -> _Embeddings:
         """Open the index to copy from, if its embeddings can be mixed with new ones."""
         from aatm.local_database_utils import METADATA_VERSION, METADATA_VERSION_KEY
 
-        path = reuse_from or _built_index(spec)
-        result = cls(spec, index_metadata={METADATA_VERSION_KEY: METADATA_VERSION})
-        problem = result._open_index(path)
-        if problem is not None:
-            result.close()
-            if reuse_from is not None:
-                raise ViewError(f"Can't reuse the embeddings of {path}: {problem}")
-            logger.warning(
-                f"No embeddings to reuse for {spec.name} in {path}: {problem}. "
-                "Every name is embedded"
-            )
+        if reuse_from is None:
+            source = _open_built_index(spec)
+        else:
+            try:
+                source = _open_source(spec, reuse_from)
+            except _NoIndex as e:
+                where = (
+                    _pg_table_text(*spec.pgvector_location())
+                    if reuse_from == PGVECTOR
+                    else reuse_from
+                )
+                raise ViewError(f"Can't reuse the embeddings of {where}: {e}") from None
+        result = cls(
+            spec, source, index_metadata={METADATA_VERSION_KEY: METADATA_VERSION}
+        )
         result._set_model_kwargs()
         return result
-
-    def _open_index(self, path: Path) -> Optional[str]:
-        """Open the index; return why it can't be used, or ``None``."""
-        from aatm.local_database_utils import get_existing_collection
-        from aatm.precision import COLLECTION_DTYPE_KEY, requested_embedding_dtype
-        from aatm.vector_db import ChromaConnection
-
-        # Opening a client would create the database.
-        if not (path / "chroma.sqlite3").exists():
-            return "there is no index"
-        self.client = ChromaConnection.local(str(path.resolve())).client()
-        name = self.spec.collection_name
-        self.collection = get_existing_collection(self.client, name)
-        if self.collection is None:
-            return f"it has no collection '{name}'"
-        if getattr(self.spec.embedding_function_cls, "is_local", False):
-            dtype = (self.collection.metadata or {}).get(COLLECTION_DTYPE_KEY)
-            requested = requested_embedding_dtype(None)
-            if dtype is None:
-                return "it doesn't record its embedding precision"
-            if requested is not None and requested != dtype:
-                return f"its embedding precision is {dtype}, not {requested}"
-        return None
 
     def _set_model_kwargs(self) -> None:
         """Choose the precision and prompts of a local model, and record them."""
@@ -763,7 +915,7 @@ class _Embeddings:
         model = self.spec.embedding_function_cls
         if not getattr(model, "is_local", False):
             return
-        reused = None if self.collection is None else dict(self.collection.metadata)
+        reused = None if self.source is None else self.source.metadata
         dtype = (
             reused[COLLECTION_DTYPE_KEY]
             if reused is not None
@@ -782,21 +934,16 @@ class _Embeddings:
             self.index_metadata.update(prompt_metadata(prompts))
 
     def close(self) -> None:
-        self.collection = None
-        if self.client is not None:
-            _close_client(self.client)
-            self.client = None
+        if self.source is not None:
+            self.source.close()
 
     def copy(self, names: Mapping[str, str]) -> dict[str, Any]:
         """The embeddings of the records `names` (``id -> name``) the index has."""
-        if self.collection is None or not names:
+        if self.source is None or not names:
             return {}
-        page = self.collection.get(ids=list(names), include=["embeddings", "documents"])
         return {
             i: embedding
-            for i, embedding, document in zip(
-                page["ids"], page["embeddings"], page["documents"]
-            )
+            for i, (document, embedding) in self.source.get(list(names)).items()
             if document == names[i]
         }
 
@@ -805,21 +952,11 @@ class _Embeddings:
 
         An embedding depends on the name alone. The record of an ICD-10-CM name, say,
         has an id that depends on its mapping, so a view without mappings finds it by
-        name. Reads the names of the index until all are found.
+        name.
         """
-        found: dict[str, str] = {}
-        if self.collection is None or not names:
-            return found
-        for offset in range(0, self.collection.count(), _SCAN_PAGE):
-            page = self.collection.get(
-                limit=_SCAN_PAGE, offset=offset, include=["documents"]
-            )
-            for i, document in zip(page["ids"], page["documents"]):
-                if document in names:
-                    found.setdefault(document, i)
-            if len(found) == len(names):
-                break
-        return found
+        if self.source is None or not names:
+            return {}
+        return self.source.find(names)
 
     def compute(self, names: list[str]) -> Iterator[tuple[list[str], Any]]:
         """Embed distinct names with the model, a batch at a time."""
@@ -937,14 +1074,77 @@ class _IndexWriter:
         self._errors.close()
 
 
-class _ViewIndex:
-    """Builds a view's index: a new ChromaDB database that only gets the view's names."""
+class _PgIndexWriter:
+    """Writes a new table in PostgreSQL, which only ever gets the view's records."""
 
-    def __init__(self, path: Path, embeddings: _Embeddings):
-        self.embeddings = embeddings
-        self.writer = _IndexWriter(
-            path, embeddings.spec.collection_name, embeddings.index_metadata
+    def __init__(
+        self, connection: PgVectorConnection, table: str, metadata: dict[str, Any]
+    ):
+        self.connection = connection
+        self.table = table
+        self.metadata = metadata
+        self._store: Any = None
+
+    def add(
+        self, ids: list[str], embeddings: Any, documents: list[str], metadatas: Any
+    ) -> None:
+        if self._store is None:
+            from aatm.pgvector_store import create_pg_table
+
+            create_pg_table(
+                self.connection.dsn, self.table, len(embeddings[0]), self.metadata
+            )
+            self._store = self.connection.open_store(self.table)
+        self._store.write(ids, embeddings, documents, metadatas)
+
+    def finish(self) -> None:
+        """Build the search indexes."""
+        from aatm.pgvector_store import create_pg_indexes
+
+        create_pg_indexes(
+            self.connection.dsn,
+            self.table,
+            m=self.connection.hnsw_m,
+            ef_construction=self.connection.hnsw_ef_construction,
+            maintenance_work_mem=self.connection.maintenance_work_mem,
+            workers=self.connection.build_workers,
         )
+
+    def close(self) -> None:
+        if self._store is not None:
+            self._store.close()
+
+
+def _new_table_name(connection: PgVectorConnection, view: str) -> str:
+    """A table name no view or other index has.
+
+    It is new for every build, so a view is replaced when its folder is: until then,
+    its manifest names the old table. Projects can also share a database.
+    """
+    return connection.table_name(f"view_{view}_{secrets.token_hex(4)}")
+
+
+def _drop_table(table: Optional[str]) -> bool:
+    """Delete a view's table, and return whether it is gone. Never raises."""
+    if table is None:
+        return True
+    from aatm.pgvector_store import drop_pg_table
+    from aatm.vector_db import PgVectorConnection
+
+    try:
+        drop_pg_table(PgVectorConnection.from_env().dsn, table)
+    except Exception as e:
+        logger.warning(f"Could not delete the table '{table}' of PostgreSQL: {e}")
+        return False
+    return True
+
+
+class _ViewIndex:
+    """Builds a view's index, which only gets the view's names."""
+
+    def __init__(self, writer: _IndexWriter | _PgIndexWriter, embeddings: _Embeddings):
+        self.embeddings = embeddings
+        self.writer = writer
         self.by_origin: dict[str, int] = {}
         self._digests: dict[str, str] = {}
 
@@ -1059,6 +1259,19 @@ def _aatm_version() -> str:
         return "unknown"
 
 
+def _read_manifest(path: Path) -> Optional[dict[str, Any]]:
+    """The manifest of the view in a folder, or ``None`` if it isn't one."""
+    try:
+        return json.loads((path / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def _view_table(manifest: Mapping[str, Any]) -> Optional[str]:
+    """The PostgreSQL table of a view's index, or ``None`` if it is local."""
+    return (manifest.get("pgvector") or {}).get("table")
+
+
 def _file_hashes(directory: Path) -> dict[str, str]:
     hashes = {}
     for path in sorted(p for p in directory.rglob("*") if p.is_file()):
@@ -1068,13 +1281,25 @@ def _file_hashes(directory: Path) -> dict[str, str]:
     return hashes
 
 
+def _default_model() -> str:
+    from aatm.built_stores import NoVectorDatabaseError, default_retriever_name
+    from aatm.vector_db import resolve_vector_db_mode
+
+    try:
+        return default_retriever_name("local")
+    except NoVectorDatabaseError:
+        if resolve_vector_db_mode(None) != PGVECTOR:
+            raise
+        return default_retriever_name(PGVECTOR)
+
+
 def _model_spec(name: Optional[str]) -> Any:
-    from aatm.built_stores import VectorDatabaseNotBuiltError, default_vector_database
+    from aatm.built_stores import VectorDatabaseNotBuiltError
     from aatm.registries.retrievers import CHROMADB_RETRIEVER_MODEL_REGISTRY
 
     if name is None:
         try:
-            name = default_vector_database("local").embedding_model
+            name = _default_model()
         except VectorDatabaseNotBuiltError as e:
             raise ViewError(
                 "Choose the view's embedding model, with embedding_model in the YAML "
@@ -1091,6 +1316,7 @@ def build_view(
     *,
     overwrite: bool = False,
     embedding_model: Optional[str] = None,
+    vector_db: Optional[ViewVectorDb] = None,
     vocabulary: str | Path = DEFAULT_VOCABULARY_DB,
     reuse_from: str | Path | None = None,
     views_dir: str | Path = VIEWS_DIR,
@@ -1105,11 +1331,13 @@ def build_view(
         config: The view's settings, or the path of its YAML file.
         overwrite: Replace the view if it exists.
         embedding_model: Overrides the ``embedding_model`` of the settings.
+        vector_db: Overrides the ``vector_db`` of the settings.
         vocabulary: The vocabulary database to copy from. It is opened read-only.
-        reuse_from: A local index to copy embeddings from: the folder of an index
-            built by ``aatm init``, or the ``index`` folder of another view. It must be
-            of the same embedding model. Defaults to the model's index built by
-            ``aatm init``, if there is one. Names it doesn't have are embedded.
+        reuse_from: An index to copy embeddings from, of the same embedding model:
+            the folder of a local index built by ``aatm init``, the folder of another
+            view, or ``"pgvector"`` for the index ``aatm init`` built in PostgreSQL.
+            Defaults to the model's local index, else to the one in PostgreSQL if
+            ``AATM_VECTOR_DB`` is ``pgvector``. Names it doesn't have are embedded.
         views_dir: The folder of the views.
 
     Returns:
@@ -1118,9 +1346,17 @@ def build_view(
     Raises:
         ViewError: If the view exists and `overwrite` is not set, or it can't be built
             from these settings.
+        VectorDatabaseConfigError: If PostgreSQL is needed and can't be used.
     """
     if not isinstance(config, ViewConfig):
         config = ViewConfig.from_yaml(config)
+    if vector_db is not None:
+        if vector_db not in get_args(ViewVectorDb):
+            raise ViewError(
+                f"vector_db can be {' or '.join(get_args(ViewVectorDb))}, "
+                f"not {vector_db!r}"
+            )
+        config = config.model_copy(update={"vector_db": vector_db})
     root = Path(views_dir)
     final = root / config.name
     if final.exists():
@@ -1136,6 +1372,15 @@ def build_view(
         raise ViewError(f"No vocabulary database at {vocabulary}. Run `aatm init`")
     spec = _model_spec(embedding_model or config.embedding_model)
 
+    connection, table = None, None
+    if config.vector_db == PGVECTOR:
+        from aatm.vector_db import PgVectorConnection
+
+        connection = PgVectorConnection.from_env()
+        connection.client().close()  # Fail now rather than after the database.
+        table = _new_table_name(connection, config.name)
+    old_table = _view_table(_read_manifest(final) or {})
+
     root.mkdir(parents=True, exist_ok=True)
     # A view's name has no leading dot, so this is never taken for one.
     work = Path(tempfile.mkdtemp(prefix=f".{config.name}-", dir=root))
@@ -1143,7 +1388,7 @@ def build_view(
         building = work / "view"
         building.mkdir()
         contents = _build_contents(
-            config, spec, vocabulary, Path(reuse_from) if reuse_from else None, building
+            config, spec, vocabulary, reuse_from or None, building, connection, table
         )
         manifest = {
             "manifest_version": MANIFEST_VERSION,
@@ -1162,8 +1407,12 @@ def build_view(
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
         _move_into_place(building, final, work / "replaced")
+    except BaseException:
+        _drop_table(table)
+        raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    _drop_table(old_table)
     return final
 
 
@@ -1188,8 +1437,10 @@ def _build_contents(
     config: ViewConfig,
     spec: Any,
     vocabulary: Path,
-    reuse_from: Optional[Path],
+    reuse_from: str | Path | None,
     building: Path,
+    connection: Optional[PgVectorConnection],
+    table: Optional[str],
 ) -> dict[str, Any]:
     """Build the database and the index, and return their part of the manifest."""
     with closing(
@@ -1210,7 +1461,20 @@ def _build_contents(
                 "model_id": spec.model_id,
                 **embeddings.index_metadata,
             }
-            with closing(_ViewIndex(building / INDEX_DIR, embeddings)) as index:
+            writer: _IndexWriter | _PgIndexWriter
+            if connection is not None and table is not None:
+                contents["pgvector"] = {
+                    "table": table,
+                    "location": connection.location(),
+                }
+                writer = _PgIndexWriter(connection, table, embeddings.index_metadata)
+            else:
+                writer = _IndexWriter(
+                    building / INDEX_DIR,
+                    spec.collection_name,
+                    embeddings.index_metadata,
+                )
+            with closing(_ViewIndex(writer, embeddings)) as index:
                 contents["index"] = index.build(database.names())
     return contents
 
@@ -1247,29 +1511,90 @@ def load_view(
         **retriever_kwargs: Passed on to the retriever, e.g. ``top_k``.
 
     Raises:
-        ViewError: If there is no such view.
+        ViewError: If there is no such view, or its PostgreSQL table is missing.
+        VectorDatabaseConfigError: If its index is in PostgreSQL, which can't be used.
     """
     from aatm.registries.retrievers import load_retriever
 
+    path, manifest = _open_folder(name, views_dir)
+    if table := _view_table(manifest):
+        retriever = _pg_retriever(name, manifest, table, retriever_kwargs)
+    else:
+        retriever = load_retriever(
+            manifest["embedding"]["model"],
+            vector_db="local",
+            local_path=str((path / INDEX_DIR).resolve()),
+            **retriever_kwargs,
+        )
+    return VocabularyView(
+        name=name,
+        path=path,
+        retriever=retriever,
+        vocabulary=VocabularySearch(path / DATABASE_FILE),
+        manifest=manifest,
+    )
+
+
+def _pg_retriever(
+    name: str, manifest: Mapping[str, Any], table: str, kwargs: dict[str, Any]
+) -> Any:
+    from aatm.pgvector_store import pg_table_exists
+    from aatm.registries.retrievers import load_pgvector_table
+    from aatm.vector_db import PgVectorConnection
+
+    connection = PgVectorConnection.from_env()
+    if not pg_table_exists(connection.dsn, table):
+        raise ViewError(
+            f"The index of the view '{name}' is not in PostgreSQL "
+            f"({connection.location()}): there is no table '{table}'. It was built in "
+            f"{manifest['pgvector']['location']}. Set AATM_PG_DSN to that database, or "
+            "build the view again"
+        )
+    return load_pgvector_table(
+        manifest["embedding"]["model"], connection, table, **kwargs
+    )
+
+
+def delete_view(name: str, views_dir: str | Path = VIEWS_DIR) -> None:
+    """Delete a vocabulary view: its folder, and its PostgreSQL table if it has one.
+
+    Args:
+        name: The view's name.
+        views_dir: The folder of the views.
+
+    Raises:
+        ViewError: If there is no such view, or it can't be deleted. It is then kept.
+    """
+    path, manifest = _open_folder(name, views_dir)
+    trash = path.with_name(f".{name}-{secrets.token_hex(4)}")
+    try:
+        # All or nothing: Windows doesn't move open files.
+        path.rename(trash)
+    except OSError as e:
+        raise ViewError(
+            f"Can't delete {path}: close the programs that use the view ({e})"
+        ) from e
+    table = _view_table(manifest)
+    if not _drop_table(table):
+        # The manifest is the only record of the table.
+        trash.rename(path)
+        raise ViewError(
+            f"The view '{name}' was not deleted: its table '{table}' could not be "
+            f"deleted from PostgreSQL ({manifest['pgvector']['location']})"
+        )
+    shutil.rmtree(trash, ignore_errors=True)
+
+
+def _open_folder(name: str, views_dir: str | Path) -> tuple[Path, dict[str, Any]]:
+    """The folder and the manifest of a view."""
     root = Path(views_dir)
     path = root / _check_view_name(name)
-    if not (path / MANIFEST_FILE).exists():
+    manifest = _read_manifest(path)
+    if manifest is None:
         built = sorted(p.parent.name for p in root.glob(f"[!.]*/{MANIFEST_FILE}"))
         raise ViewError(
             f"There is no view '{name}' in {root}. "
             + (f"Built views: {', '.join(built)}. " if built else "")
             + "Build one with `aatm view build <yaml>`"
         )
-    manifest = json.loads((path / MANIFEST_FILE).read_text(encoding="utf-8"))
-    return VocabularyView(
-        name=name,
-        path=path,
-        retriever=load_retriever(
-            manifest["embedding"]["model"],
-            vector_db="local",
-            local_path=str((path / INDEX_DIR).resolve()),
-            **retriever_kwargs,
-        ),
-        vocabulary=VocabularySearch(path / DATABASE_FILE),
-        manifest=manifest,
-    )
+    return path, manifest

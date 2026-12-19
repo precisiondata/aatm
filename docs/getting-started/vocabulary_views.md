@@ -45,7 +45,8 @@ command never asks a question. It fails if the view exists, unless you pass
 | `relationships` | The relationships to keep. A relationship is kept only when both concepts are in the view |
 | `exclude_concepts` | A file with the concept ids to leave out, one per line |
 | `exclude_names` | A file with the names to leave out, one per line |
-| `embedding_model` | The embedding model of the index. By default, the one of the local index built last |
+| `embedding_model` | The embedding model of the index. By default, the one of the local index built last or, without one, of the PostgreSQL index if `AATM_VECTOR_DB=pgvector` |
+| `vector_db` | Where to keep the index: `local` (the default) or `pgvector`, see [Views in PostgreSQL](#views-in-postgresql) |
 
 `names` chooses what the **index** holds. The database always holds the names and
 synonyms of the concepts in the view, for lexical search.
@@ -119,20 +120,67 @@ after Unicode normalization, ignoring case and repeated spaces.
 
 ## Embeddings
 
-Vectors are copied from the local index `aatm init` built with the same model, and only
-the names it lacks are embedded. Pass `--reuse-from` to copy from another local index,
-such as `.aatm/views/<other>/index`. An index is reused only if its precision is the one
-you ask for, and new names are embedded with its precision and prompts.
+Vectors are copied from the index `aatm init` built with the same model, and only the
+names it lacks are embedded. The local index is used if there is one. Otherwise, with
+`AATM_VECTOR_DB=pgvector`, it is the one in PostgreSQL, and the build stops if the server
+can't be reached.
+
+`--reuse-from` chooses another index:
+
+| `--reuse-from` | Copies from |
+|---|---|
+| `.aatm/views/<other>` | Another view, wherever its index is |
+| `pgvector` | The index `aatm init` built in PostgreSQL |
+| Any other folder | The local index in it |
+
+An index is only read, and is reused only if its precision is the one you ask for. New
+names are embedded with its precision and prompts.
 
 Without an index to copy from, every name is embedded, which costs money with an API
-model. Views are local ChromaDB databases, and embeddings can be copied only from one:
-indexes in Chroma Cloud, Pinecone or PostgreSQL are not read.
+model. Indexes in Chroma Cloud or Pinecone are not read.
+
+## Views in PostgreSQL
+
+With `vector_db: pgvector` in the YAML file, or `--vector-db pgvector`, the index is a
+table in the PostgreSQL database of `AATM_PG_DSN` (see
+[Environment variables](env.md#postgresql-with-pgvector)):
+
+```bash
+aatm view build views/benchmark.yaml --vector-db pgvector
+```
+
+`omop.db` and `manifest.json` stay in the view's folder, and the manifest names the
+table. `load_view` opens it like any other view. `AATM_VECTOR_DB` doesn't decide where
+views go: they are local unless you ask.
+
+Every build makes a new table, which only ever gets the view's names. The table of a view
+that is replaced is deleted once the new one is complete.
+
+!!! warning "The same login may read the full index"
+    The table of a view has nothing that was left out, but the index of `aatm init` can be
+    in the same database, with every mapping. Whoever has the connection string can read
+    it. If the system you evaluate has access to it, use a local view, or a separate
+    database with its own login.
+
+A build that is killed can leave its table behind. Its name has `_view_<name>_` in it,
+and no manifest names it.
+
+## Delete a view
+
+```bash
+aatm view delete benchmark
+```
+
+This deletes the folder and, for a view in PostgreSQL, its table. Deleting only the folder
+would leave the table. Add `--yes` to skip the question. From Python, use
+`delete_view("benchmark")`.
 
 ## The manifest
 
 `manifest.json` records how the view was built: its settings, the versions of AATM and of
 the vocabularies, the embedding model, the number of rows, records, excluded concepts
-and hierarchy gaps, and the SHA-256 of each file. It gives only the *number* of excluded
+and hierarchy gaps, the PostgreSQL table if there is one, and the SHA-256 of each file.
+It gives only the *number* of excluded
 concepts and names, so keep the lists, outside the view, if you need them.
 
 The same inputs give the same record ids, row counts and database. To compare two

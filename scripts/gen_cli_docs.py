@@ -30,7 +30,7 @@ version. For how to use the commands together, see the
 |---|---|
 | Setup | [`aatm init`](#aatm-init), [`aatm doctor`](#aatm-doctor), [`aatm index-vocab`](#aatm-index-vocab), [`aatm vector-db check`](#aatm-vector-db-check), [`aatm vector-db upload`](#aatm-vector-db-upload) |
 | Clinical notes to OMOP tables | [`aatm omop run`](#aatm-omop-run), [`aatm omop status`](#aatm-omop-status), [`aatm omop failures`](#aatm-omop-failures), [`aatm omop rebuild`](#aatm-omop-rebuild), [`aatm omop pilot log`](#aatm-omop-pilot-log), [`aatm omop pilot compare`](#aatm-omop-pilot-compare), [`aatm cache info`](#aatm-cache-info), [`aatm cache clear`](#aatm-cache-clear) |
-| Vocabulary views | [`aatm view build`](#aatm-view-build) |
+| Vocabulary views | [`aatm view build`](#aatm-view-build), [`aatm view delete`](#aatm-view-delete) |
 | Entity definitions | [`aatm schema`](#aatm-schema) |
 | Terminology mapping | [`aatm map`](#aatm-map), [`aatm search-ui`](#aatm-search-ui), [`aatm serve`](#aatm-serve) |
 
